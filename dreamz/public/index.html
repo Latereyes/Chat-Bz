@@ -14,11 +14,17 @@
     <nav class="tabs">
       <a href="#/" data-tab="explore">Esplora</a>
       <a href="#/storie" data-tab="stories">Storie</a>
-      <a href="#/impostazioni" data-tab="settings" title="Impostazioni">⚙️</a>
+      <a href="#/impostazioni" data-tab="settings">Impostazioni</a>
     </nav>
     <span class="status" id="status" title="Stato di Ollama"></span>
   </header>
   <main id="view"></main>
+  <!-- sul telefono la navigazione sta in basso, a portata di pollice -->
+  <nav class="bottom-nav" id="bottom" hidden>
+    <a href="#/" data-tab="explore"><span>✨</span>Esplora</a>
+    <a href="#/storie" data-tab="stories"><span>💬</span>Storie</a>
+    <a href="#/impostazioni" data-tab="settings"><span>⚙️</span>Impostazioni</a>
+  </nav>
   <div id="modal" class="modal" hidden></div>
   <div id="toast" class="toast" hidden></div>
   <script src="/vendor/marked.umd.js"></script>

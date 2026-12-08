@@ -78,7 +78,7 @@ const coverStyle = (s) => `background:linear-gradient(135deg,${s.cover?.colors?.
 const levelBadge = (l) => `<span class="badge ${l}">${LEVELS[l] || l}</span>`;
 
 function setTab(tab) {
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  document.querySelectorAll('.tabs a, .bottom-nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   document.body.classList.toggle('in-story', tab === 'story');
 }
 
@@ -95,6 +95,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
 // ---- Accesso ----
 function showLogin() {
   $('#top').hidden = true;
+  $('#bottom').hidden = true;
   setTab('');
   view.innerHTML = `
     <form class="login" id="login">
@@ -117,10 +118,23 @@ function showLogin() {
 }
 
 // ---- Esplora: galleria dei personaggi ----
+const skeleton = (n, cls) => Array.from({ length: n }, () => `<div class="${cls} skel"></div>`).join('');
+
 async function explore() {
   setTab('explore');
-  view.innerHTML = '<h1>Con chi vuoi sognare stanotte?</h1><p class="sub">I tuoi personaggi di ChatBz. Scegline uno, poi scegli lo scenario.</p><div class="toolbar"><input type="search" id="q" placeholder="Cerca un nome…"><div class="chips" id="filters"></div></div><div class="grid" id="grid"></div>';
-  const list = await api('/api/characters');
+  const hello = me?.profile?.name ? `Ciao ${esc(me.profile.name)}` : 'Ciao';
+  view.innerHTML = `<header class="page-head"><h1>${hello}, con chi vuoi sognare stanotte?</h1><p class="sub">Scegli un personaggio, poi lo scenario in cui vivere la storia.</p></header>
+    <section id="resume"></section>
+    <div class="toolbar"><input type="search" id="q" placeholder="🔍  Cerca un nome…"><div class="chips scroll" id="filters"></div></div>
+    <div class="grid" id="grid">${skeleton(8, 'card')}</div>`;
+  const [list, stories] = await Promise.all([api('/api/characters'), api('/api/stories').catch(() => [])]);
+  if (stories.length) {
+    $('#resume').innerHTML = `<h2>Riprendi una storia</h2><div class="strip">${stories.slice(0, 8).map((s) => `
+      <a class="resume" href="#/s/${esc(s.id)}">
+        <div class="av">${pic(s.character)}<span class="emo">${esc(s.scenario.cover?.emoji || '✨')}</span></div>
+        <div class="txt"><b>${esc(s.character.name)}</b><span>${esc(s.scenario.title)}</span></div>
+      </a>`).join('')}</div><h2>I tuoi personaggi</h2>`;
+  }
   const filters = { all: 'Tutti', donna: 'Donne', uomo: 'Uomini', altro: 'Altro' };
   let filter = 'all';
   const draw = () => {
@@ -130,8 +144,8 @@ async function explore() {
     $('#grid').innerHTML = shown.length ? shown.map((c) => `
       <a class="card" href="#/c/${esc(c.id)}">
         ${pic(c)}
-        ${c.stories ? `<span class="corner badge">${c.stories} ${c.stories === 1 ? 'storia' : 'storie'}</span>` : ''}
-        <div class="info"><div class="name">${esc(c.name)}<small>${c.age}</small></div><div class="tag">${esc(c.tagline)}</div></div>
+        ${c.stories ? `<span class="corner badge">💬 ${c.stories}</span>` : ''}
+        <div class="info"><div class="name">${esc(c.name)} <small>${c.age}</small></div><div class="tag">${esc(c.tagline)}</div><span class="go">Scegli lo scenario →</span></div>
       </a>`).join('') : `<div class="empty" style="grid-column:1/-1">${list.length ? 'Nessun personaggio con questo filtro.' : 'Non hai ancora personaggi: creali in ChatBz (http://localhost:3100) e compariranno qui.'}</div>`;
   };
   $('#filters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; draw(); } };
@@ -142,73 +156,90 @@ async function explore() {
 // ---- Pagina del personaggio: scenari e storie ----
 async function characterPage(id) {
   setTab('explore');
+  view.innerHTML = `<div class="hero"><div class="pic skel"></div><div></div></div>`;
   const { character: c, scenarios, stories } = await api(`/api/characters/${encodeURIComponent(id)}`);
   const cats = ['Tutti', ...new Set(scenarios.map((s) => s.category))];
   let cat = 'Tutti';
+  let inventing = false;
+  const bio = [c.personality || c.tagline, c.life].filter(Boolean).join('\n\n');
   view.innerHTML = `
+    <a class="back" href="#/">← Tutti i personaggi</a>
     <section class="hero">
-      <div class="pic">${pic(c)}</div>
-      <div>
-        <h1>${esc(c.name)}</h1>
-        <div class="meta"><span class="badge">${c.age} anni</span>${c.cap === 'soft' ? '<span class="badge soft">Solo storie romantiche</span>' : ''}</div>
-        <div class="bio clamp" id="bio">${esc(c.personality || c.tagline)}${c.life ? `\n\n${esc(c.life)}` : ''}</div>
-        <button class="link" id="more">Leggi tutto</button>
-        <div class="actions">
-          <button class="btn primary" id="invent">✨ Inventa scenari su misura</button>
-          <button class="btn" id="write">＋ Scrivi il tuo scenario</button>
-        </div>
+      <div class="pic">${pic(c)}
+        <div class="pic-info"><h1>${esc(c.name)} <small>${c.age}</small></h1>
+          ${c.cap === 'soft' ? '<span class="badge soft">Solo storie romantiche</span>' : ''}</div></div>
+      <div class="hero-text">
+        <div class="bio clamp" id="bio">${esc(bio)}</div>
+        ${bio.length > 260 ? '<button class="link" id="more">Leggi tutto</button>' : ''}
+        ${stories.length ? `<h3 class="mini">Le vostre storie</h3><div class="list">${stories.slice(0, 4).map(storyRow).join('')}</div>` : ''}
+        <a class="btn primary jump" href="#scenari">Scegli uno scenario ↓</a>
       </div>
     </section>
-    ${stories.length ? `<h2>Le vostre storie</h2><div class="list">${stories.map(storyRow).join('')}</div>` : ''}
-    <h2>Scegli uno scenario</h2>
-    <div class="chips" id="cats"></div>
+    <h2 id="scenari">Scegli uno scenario</h2>
+    <div class="chips scroll" id="cats"></div>
     <div class="scenarios" id="scns"></div>`;
-  $('#more').onclick = () => { $('#bio').classList.toggle('clamp'); $('#more').textContent = $('#bio').classList.contains('clamp') ? 'Leggi tutto' : 'Mostra meno'; };
+  const more = $('#more');
+  if (more) more.onclick = () => { $('#bio').classList.toggle('clamp'); more.textContent = $('#bio').classList.contains('clamp') ? 'Leggi tutto' : 'Mostra meno'; };
+  $('.jump').onclick = (e) => { e.preventDefault(); $('#scenari').scrollIntoView({ behavior: 'smooth' }); };
   const draw = () => {
     $('#cats').innerHTML = cats.map((k) => `<button class="chip${k === cat ? ' on' : ''}" data-c="${esc(k)}">${esc(k)}</button>`).join('');
-    $('#scns').innerHTML = scenarios.filter((s) => cat === 'Tutti' || s.category === cat).map((s, i) => `
-      <div class="scn" data-i="${scenarios.indexOf(s)}">
-        <div class="cover" style="${coverStyle(s)}">${esc(s.cover?.emoji || '✨')}
+    const actions = cat === 'Tutti' ? `
+      <button class="scn action" data-act="invent" ${inventing ? 'disabled' : ''}>
+        <div class="cover">${inventing ? '<span class="spinner big"></span>' : '✨'}</div>
+        <div class="body"><div class="title">${inventing ? 'Ci sto pensando…' : 'Inventa scenari su misura'}</div><div class="tl">${inventing ? 'Può volerci un minuto.' : `Tre idee pensate apposta per ${esc(c.name)}.`}</div></div>
+      </button>
+      <button class="scn action" data-act="write">
+        <div class="cover">✍️</div>
+        <div class="body"><div class="title">Scrivi il tuo scenario</div><div class="tl">Racconta la situazione come vuoi tu.</div></div>
+      </button>` : '';
+    $('#scns').innerHTML = actions + scenarios.filter((s) => cat === 'Tutti' || s.category === cat).map((s) => `
+      <button class="scn" data-i="${scenarios.indexOf(s)}">
+        <div class="cover" style="${coverStyle(s)}"><span class="emo">${esc(s.cover?.emoji || '✨')}</span>
           <div class="badges">${levelBadge(s.level)}${s.source === 'custom' ? '<span class="badge mine">Tuo</span>' : s.source === 'suggested' ? '<span class="badge mine">Su misura</span>' : ''}</div></div>
         <div class="body"><div class="title">${esc(s.title)}</div><div class="tl">${esc(s.tagline)}</div></div>
-      </div>`).join('');
+      </button>`).join('');
   };
   $('#cats').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { cat = b.dataset.c; draw(); } };
-  $('#scns').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) scenarioDialog(c, scenarios[Number(b.dataset.i)], () => characterPage(id)); };
-  $('#invent').onclick = async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    b.innerHTML = '<span class="spinner"></span> Ci penso… (può volerci un minuto)';
-    try {
-      const made = await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/invent`, { method: 'POST' });
-      scenarios.unshift(...made);
-      for (const s of made) if (!cats.includes(s.category)) cats.push(s.category);
-      cat = 'Tutti';
+  $('#scns').onclick = async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'write') return writeScenario(c, () => characterPage(id));
+    if (act === 'invent' && !inventing) {
+      inventing = true;
       draw();
-      toast(`${made.length} scenari nuovi per ${c.name}`);
-    } catch (err) { fail(err); }
-    b.disabled = false;
-    b.textContent = '✨ Inventa scenari su misura';
+      try {
+        const made = await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/invent`, { method: 'POST' });
+        scenarios.unshift(...made);
+        for (const s of made) if (!cats.includes(s.category)) cats.push(s.category);
+        cat = 'Tutti';
+        toast(`${made.length} scenari nuovi per ${c.name}`);
+      } catch (err) { fail(err); }
+      inventing = false;
+      draw();
+      return;
+    }
+    const b = e.target.closest('[data-i]');
+    if (b) scenarioDialog(c, scenarios[Number(b.dataset.i)], () => characterPage(id));
   };
-  $('#write').onclick = () => writeScenario(c, () => characterPage(id));
   view.querySelectorAll('[data-story]').forEach((r) => { r.onclick = () => { location.hash = `#/s/${r.dataset.story}`; }; });
   draw();
 }
 
 function storyRow(s) {
-  return `<div class="row" data-story="${esc(s.id)}">
-    <div class="av">${pic(s.character)}</div>
+  return `<div class="row" data-story="${esc(s.id)}" role="link" tabindex="0">
+    <div class="av">${pic(s.character)}<span class="emo">${esc(s.scenario.cover?.emoji || '✨')}</span></div>
     <div class="txt">
-      <div class="t1">${esc(s.character.name)} <span style="color:var(--muted);font-weight:500">· ${esc(s.scenario.cover?.emoji || '')} ${esc(s.scenario.title)}</span> ${levelBadge(s.level)}</div>
+      <div class="t1"><b>${esc(s.character.name)}</b><span class="when">${ago(s.updatedAt)}</span></div>
+      <div class="t3">${esc(s.scenario.title)} ${levelBadge(s.level)}</div>
       <div class="t2">${s.last ? `${s.last.role === 'user' ? 'Tu: ' : ''}${esc(s.last.text)}` : 'Non ancora iniziata'}</div>
     </div>
-    <div class="when">${ago(s.updatedAt)}</div>
   </div>`;
 }
 
 /** Livelli dell'intensità, con quelli oltre il tetto del personaggio spenti. */
+const LEVEL_HINT = { soft: 'Flirt, baci, tensione', hot: 'Sensuale, può accendersi', explicit: 'Senza filtri' };
+const LEVEL_ICON = { soft: '💗', hot: '🔥', explicit: '🌶️' };
 function levelPicker(cap, current) {
-  return `<div class="levels">${ORDER.map((l) => `<button type="button" data-l="${l}" class="${l === current ? 'on' : ''}" ${ORDER.indexOf(l) > ORDER.indexOf(cap) ? 'disabled title="Il limite di intimità del personaggio (scheda di ChatBz) non lo permette"' : ''}>${LEVELS[l]}</button>`).join('')}</div>`;
+  return `<div class="levels">${ORDER.map((l) => `<button type="button" data-l="${l}" class="${l === current ? 'on' : ''}" ${ORDER.indexOf(l) > ORDER.indexOf(cap) ? 'disabled title="Il limite di intimità del personaggio (scheda di ChatBz) non lo permette"' : ''}><span class="ico">${LEVEL_ICON[l]}</span><b>${LEVELS[l]}</b><small>${LEVEL_HINT[l]}</small></button>`).join('')}</div>`;
 }
 function bindLevels(el, onPick) {
   el.querySelector('.levels').onclick = (e) => {
@@ -224,16 +255,20 @@ function scenarioDialog(c, s, refresh) {
   const el = openModal(`
     <div class="cover" style="${coverStyle(s)}">${esc(s.cover?.emoji || '✨')}<button class="icon-btn close" data-close>✕</button></div>
     <div class="inner">
+      <div class="dlg-who"><span class="av">${pic(c)}</span>Con <b>${esc(c.name)}</b></div>
       <h3>${esc(s.title)}</h3>
-      <p class="sub" style="margin-bottom:12px">${esc(s.tagline)}</p>
-      ${s.place ? `<div class="kv">📍 <b>${esc(s.place)}</b></div>` : ''}
-      <div class="kv">🫂 Tra voi: <b>${RELATIONS[s.relation] || s.relation}</b> · 🏷️ ${esc(s.category)}</div>
-      <label class="field" style="margin-top:16px"><span>Intensità della storia</span>${levelPicker(c.cap, level)}</label>
+      <p class="sub">${esc(s.tagline)}</p>
+      <div class="facts">
+        ${s.place ? `<div>📍 ${esc(s.place)}</div>` : ''}
+        <div>🫂 Tra voi: <b>${RELATIONS[s.relation] || s.relation}</b></div>
+        <div>🏷️ ${esc(s.category)}</div>
+      </div>
+      <div class="field"><span class="label">Intensità della storia</span>${levelPicker(c.cap, level)}</div>
       <details class="more"><summary>Cosa legge ${esc(c.name)} (in inglese, per il modello)</summary>
         <p>${esc(s.setting)}</p>${s.charRole ? `<p><b>Ruolo:</b> ${esc(s.charRole)}</p>` : ''}${s.userRole ? `<p><b>Tu:</b> ${esc(s.userRole)}</p>` : ''}</details>
       <div class="foot">
         ${s.source !== 'builtin' ? '<button class="btn danger" id="del">Elimina scenario</button>' : ''}
-        <button class="btn primary" id="go">Inizia la storia</button>
+        <button class="btn primary" id="go">Inizia la storia →</button>
       </div>
     </div>`);
   bindLevels(el, (l) => { level = l; });
@@ -265,8 +300,8 @@ function writeScenario(c, refresh) {
         <label class="field"><span>Il ruolo di ${esc(c.name)} (facoltativo)</span><input type="text" name="charRole" maxlength="800" placeholder="Es. È l'istruttrice di guida, severa ma divertita"></label>
         <label class="field"><span>Il tuo ruolo (facoltativo)</span><input type="text" name="userRole" maxlength="800" placeholder="Es. Sei l'allievo più disastroso che abbia mai avuto"></label>
         <label class="field"><span>Tra voi</span><select name="relation">${Object.entries(RELATIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
-        <label class="field"><span>Intensità</span>${levelPicker(c.cap, level)}</label>
-        <label class="field"><span><input type="checkbox" name="all"> Valido per tutti i personaggi</span></label>
+        <div class="field"><span class="label">Intensità</span>${levelPicker(c.cap, level)}</div>
+        <label class="check"><input type="checkbox" name="all"> Valido per tutti i personaggi, non solo ${esc(c.name)}</label>
         <div class="foot"><button type="button" class="btn" data-close>Annulla</button><button class="btn" name="save" value="save">Salva</button><button class="btn primary" name="save" value="play">Salva e gioca</button></div>
       </form>
     </div>`);
@@ -290,7 +325,7 @@ function writeScenario(c, refresh) {
 async function storiesPage() {
   setTab('stories');
   const list = await api('/api/stories');
-  view.innerHTML = `<h1>Le mie storie</h1><p class="sub">Ogni storia è un personaggio dentro uno scenario. Puoi averne quante vuoi, anche con lo stesso personaggio.</p>
+  view.innerHTML = `<header class="page-head"><h1>Le mie storie</h1><p class="sub">Ogni storia è un personaggio dentro uno scenario. Puoi averne quante vuoi, anche con lo stesso personaggio.</p></header>
     ${list.length ? `<div class="list">${list.map(storyRow).join('')}</div>` : '<div class="empty">Nessuna storia ancora. Vai su <a class="link" href="#/">Esplora</a>, scegli un personaggio e uno scenario.</div>'}`;
   view.querySelectorAll('[data-story]').forEach((r) => { r.onclick = () => { location.hash = `#/s/${r.dataset.story}`; }; });
 }
@@ -307,9 +342,9 @@ async function storyPage(id) {
   view.innerHTML = `
     <div class="story">
       <div class="story-head">
-        <a class="icon-btn" href="${story.character ? `#/c/${esc(c.id)}` : '#/storie'}" title="Indietro">←</a>
+        <a class="icon-btn" href="#/storie" title="Le mie storie">←</a>
         <div class="av">${pic(c)}</div>
-        <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <span id="lvl" style="display:inline">${LEVELS[story.level]}</span></span></div>
+        <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <em id="lvl">${LEVELS[story.level]}</em></span></div>
         <button class="icon-btn" id="menu-btn" title="Altro">⋯</button>
       </div>
       <div class="msgs" id="msgs"><div class="msgs-inner" id="list"></div></div>
@@ -324,7 +359,7 @@ async function storyPage(id) {
           </div>
           <div class="send-row">
             <textarea id="input" rows="1" placeholder="Scrivi… (*azioni* tra asterischi)" title="*tra asterischi* le azioni, ((tra doppie parentesi)) le indicazioni fuori storia"></textarea>
-            <button class="btn primary" id="send">Invia</button>
+            <button class="send" id="send" title="Invia" aria-label="Invia">➤</button>
           </div>
         </div>
       </div>
@@ -360,8 +395,9 @@ async function storyPage(id) {
   }
 
   const busy = (on) => {
-    $('#send').textContent = on ? 'Ferma' : 'Invia';
-    $('#send').classList.toggle('primary', !on);
+    $('#send').textContent = on ? '■' : '➤';
+    $('#send').title = on ? 'Ferma' : 'Invia';
+    $('#send').classList.toggle('stop', on);
     $('#cont').disabled = on;
     $('#sug').disabled = on;
   };
@@ -372,14 +408,16 @@ async function storyPage(id) {
     busy(true);
     let bubble = null;
     let text = '';
+    const typing = '<span class="typing"><i></i><i></i><i></i></span>';
     const ensureBubble = () => {
       if (bubble) return;
       if (replaceLast) {
         const lastEl = list.lastElementChild;
         bubble = lastEl.querySelector('.bubble');
+        bubble.innerHTML = typing;
         lastEl.querySelector('.tools').innerHTML = '';
       } else {
-        list.insertAdjacentHTML('beforeend', `<div class="msg ai last"><div class="mav">${pic(c)}</div><div class="col"><div class="bubble"><span class="wait">${esc(c.name)} sta scrivendo…</span></div><div class="tools"></div></div></div>`);
+        list.insertAdjacentHTML('beforeend', `<div class="msg ai last"><div class="mav">${pic(c)}</div><div class="col"><div class="bubble">${typing}</div><div class="tools"></div></div></div>`);
         bubble = list.lastElementChild.querySelector('.bubble');
       }
       scrollDown();
@@ -388,15 +426,18 @@ async function storyPage(id) {
       if (evt.type === 'user') {
         current.story.messages.push(evt.message);
         list.querySelectorAll('.msg.last').forEach((x) => x.classList.remove('last'));
-        list.insertAdjacentHTML('beforeend', msgHtml(evt.message, 0, false));
         ensureBubble();
+        // il messaggio dell'utente va prima della bolla che sta scrivendo
+        bubble.closest('.msg').insertAdjacentHTML('beforebegin', msgHtml(evt.message, 0, false));
+        scrollDown();
       } else if (evt.type === 'wait') {
         ensureBubble();
-        if (!text) bubble.innerHTML = `<span class="wait">${esc(evt.label)}…</span>`;
+        if (!text) bubble.innerHTML = `${typing}<div class="wait">${esc(evt.label)}…</div>`;
       } else if (evt.type === 'text') {
         ensureBubble();
         text += evt.text;
-        bubble.innerHTML = md(text) + '<span class="cursor"></span>';
+        bubble.innerHTML = md(text);
+        (bubble.lastElementChild || bubble).insertAdjacentHTML('beforeend', '<span class="cursor"></span>');   // il cursore in fondo all'ultima riga
         const m = $('#msgs');
         if (m.scrollHeight - m.scrollTop - m.clientHeight < 160) scrollDown();
       } else if (evt.type === 'done') {
@@ -446,7 +487,13 @@ async function storyPage(id) {
 
   list.onclick = async (e) => {
     const b = e.target.closest('[data-act]');
-    if (!b || current.stop) return;
+    if (!b) {
+      const msg = e.target.closest('.msg');
+      if (msg && !e.target.closest('a')) list.querySelectorAll('.msg.open').forEach((x) => { if (x !== msg) x.classList.remove('open'); });
+      msg?.classList.toggle('open');
+      return;
+    }
+    if (current.stop) return;
     const mid = b.closest('.msg').dataset.id;
     const m = current.story.messages.find((x) => x.id === mid);
     const act = b.dataset.act;
@@ -520,11 +567,11 @@ async function settingsPage() {
   setTab('settings');
   const [{ models, current: model, default: def }, status] = await Promise.all([api('/api/models'), api('/api/status')]);
   const p = me.profile || {};
-  view.innerHTML = `<h1>Impostazioni</h1><p class="sub">Sei entrato come <b>${esc(me.displayName)}</b>.</p>
-    <div class="panel"><h3>Modello di chat</h3><p>Il modello di Ollama che scrive le storie. ${status.ollama ? '' : '<b style="color:var(--err)">Ollama non risponde.</b>'}</p>
+  view.innerHTML = `<header class="page-head"><h1>Impostazioni</h1><p class="sub">Sei entrato come <b>${esc(me.displayName)}</b>.</p></header>
+    <div class="panel"><h3>🧠 Modello di chat</h3><p>Il modello di Ollama che scrive le storie. ${status.ollama ? '' : '<b style="color:var(--err)">Ollama non risponde.</b>'}</p>
       <select id="model">${(models.length ? models : [{ name: model, label: model }]).map((m) => `<option value="${esc(m.name)}" ${m.name === model ? 'selected' : ''}>${esc(m.label)}${m.name === def ? ' (predefinito)' : ''}</option>`).join('')}</select></div>
-    <div class="panel"><h3>Come ti chiamano</h3><p>${p.name ? `Nome: <b>${esc(p.name)}</b>` : 'Nessun nome nel profilo.'}${p.gender ? ` · ${esc(p.gender)}` : ''}</p><p>Il profilo si cambia in ChatBz (http://localhost:3100), e vale anche qui.</p></div>
-    <div class="panel"><h3>Foto e video</h3><p>${esc(status.media.reason || 'Attivi')}</p></div>
+    <div class="panel"><h3>🙂 Come ti chiamano</h3><p>${p.name ? `Nome: <b>${esc(p.name)}</b>` : 'Nessun nome nel profilo.'}${p.gender ? ` · ${esc(p.gender)}` : ''}</p><p>Il profilo si cambia in ChatBz (http://localhost:3100), e vale anche qui.</p></div>
+    <div class="panel"><h3>📷 Foto e video</h3><p>${esc(status.media.reason || 'Attivi')}</p></div>
     <button class="btn danger" id="logout">Esci</button>`;
   $('#model').onchange = async (e) => { try { await api('/api/settings', { method: 'PUT', body: { model: e.target.value } }); toast('Modello cambiato'); } catch (err) { fail(err); } };
   $('#logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); me = null; showLogin(); };
@@ -561,6 +608,7 @@ async function pollStatus() {
 
 async function start() {
   $('#top').hidden = false;
+  $('#bottom').hidden = false;
   meta = await api('/api/meta').catch(() => null);
   route();
   pollStatus();
