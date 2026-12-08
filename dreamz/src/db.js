@@ -1,0 +1,153 @@
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import config from './config.js';
+import { normalizeScenario } from './scenarios.js';
+
+/**
+ * Database di Dreamz (separato da quello di ChatBz): storie, messaggi, scenari creati, preferenze.
+ * I personaggi non si copiano: si leggono da ChatBz con il loro id (src/source.js).
+ */
+fs.mkdirSync(config.paths.data, { recursive: true });
+export const db = new DatabaseSync(config.paths.db);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+db.exec(`
+  -- Una storia: un personaggio di ChatBz dentro uno scenario (copia dello scenario al momento della scelta)
+  CREATE TABLE IF NOT EXISTS stories (
+    id           TEXT PRIMARY KEY,
+    owner_id     TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    scenario     TEXT NOT NULL,           -- JSON
+    level        TEXT NOT NULL,           -- soft | hot | explicit
+    notes        TEXT NOT NULL DEFAULT '',-- cose da ricordare, scritte dall'utente
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_stories_owner ON stories(owner_id, updated_at);
+
+  -- variants: le risposte rigenerate (si scorrono con le frecce); content è quella scelta
+  CREATE TABLE IF NOT EXISTS story_messages (
+    id           TEXT PRIMARY KEY,
+    story_id     TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    seq          INTEGER NOT NULL,
+    role         TEXT NOT NULL,           -- user | assistant
+    content      TEXT NOT NULL,
+    variants     TEXT NOT NULL DEFAULT '[]',
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_story_msgs ON story_messages(story_id, seq);
+
+  -- Scenari scritti dall'utente o proposti da Gemma (character_id NULL = per tutti i personaggi)
+  CREATE TABLE IF NOT EXISTS scenarios (
+    id           TEXT PRIMARY KEY,
+    owner_id     TEXT NOT NULL,
+    character_id TEXT,
+    source       TEXT NOT NULL,           -- custom | suggested
+    data         TEXT NOT NULL,           -- JSON
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_scenarios_owner ON scenarios(owner_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS settings (
+    owner_id     TEXT PRIMARY KEY,
+    data         TEXT NOT NULL            -- JSON: { model }
+  );
+`);
+
+const q = {
+  insertStory: db.prepare('INSERT INTO stories (id, owner_id, character_id, scenario, level, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  story: db.prepare('SELECT * FROM stories WHERE id = ?'),
+  storiesOwner: db.prepare('SELECT * FROM stories WHERE owner_id = ? ORDER BY updated_at DESC'),
+  touchStory: db.prepare('UPDATE stories SET updated_at = ? WHERE id = ?'),
+  updateStory: db.prepare('UPDATE stories SET notes = ?, level = ?, updated_at = ? WHERE id = ?'),
+  deleteStory: db.prepare('DELETE FROM stories WHERE id = ?'),
+  messages: db.prepare('SELECT * FROM story_messages WHERE story_id = ? ORDER BY seq'),
+  lastMessage: db.prepare('SELECT * FROM story_messages WHERE story_id = ? ORDER BY seq DESC LIMIT 1'),
+  countMessages: db.prepare('SELECT COUNT(*) AS n FROM story_messages WHERE story_id = ?'),
+  message: db.prepare('SELECT * FROM story_messages WHERE id = ? AND story_id = ?'),
+  maxSeq: db.prepare('SELECT COALESCE(MAX(seq), -1) AS s FROM story_messages WHERE story_id = ?'),
+  insertMessage: db.prepare('INSERT INTO story_messages (id, story_id, seq, role, content, variants, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  updateMessage: db.prepare('UPDATE story_messages SET content = ?, variants = ? WHERE id = ?'),
+  deleteFrom: db.prepare('DELETE FROM story_messages WHERE story_id = ? AND seq >= ?'),
+  insertScenario: db.prepare('INSERT INTO scenarios (id, owner_id, character_id, source, data, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
+  scenario: db.prepare('SELECT * FROM scenarios WHERE id = ?'),
+  scenariosFor: db.prepare('SELECT * FROM scenarios WHERE owner_id = ? AND (character_id IS NULL OR character_id = ?) ORDER BY created_at DESC'),
+  deleteScenario: db.prepare('DELETE FROM scenarios WHERE id = ?'),
+  getSettings: db.prepare('SELECT data FROM settings WHERE owner_id = ?'),
+  setSettings: db.prepare('INSERT INTO settings (owner_id, data) VALUES (?, ?) ON CONFLICT(owner_id) DO UPDATE SET data = excluded.data'),
+};
+
+const json = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
+
+// ---- Storie ----
+const story = (r) => r && ({
+  id: r.id, ownerId: r.owner_id, characterId: r.character_id, scenario: json(r.scenario, {}), level: r.level,
+  notes: r.notes, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+
+export function createStory(ownerId, characterId, scenario, level) {
+  const now = Date.now();
+  const id = randomUUID();
+  q.insertStory.run(id, ownerId, characterId, JSON.stringify(scenario), level, '', now, now);
+  return getStory(id);
+}
+export const getStory = (id) => story(q.story.get(String(id || '')));
+export const listStories = (ownerId) => q.storiesOwner.all(ownerId).map(story);
+export function updateStory(s, { notes, level }) {
+  q.updateStory.run(notes ?? s.notes, level ?? s.level, Date.now(), s.id);
+  return getStory(s.id);
+}
+export const deleteStory = (id) => q.deleteStory.run(id);
+export const countMessages = (id) => q.countMessages.get(id).n;
+
+// ---- Messaggi ----
+const message = (r) => r && ({ id: r.id, role: r.role, content: r.content, variants: json(r.variants, []), createdAt: r.created_at });
+
+export const messages = (storyId) => q.messages.all(storyId).map(message);
+export const lastMessage = (storyId) => message(q.lastMessage.get(storyId));
+export const getMessage = (storyId, id) => message(q.message.get(String(id || ''), storyId));
+
+export function addMessage(storyId, role, content) {
+  const now = Date.now();
+  const id = randomUUID();
+  q.insertMessage.run(id, storyId, q.maxSeq.get(storyId).s + 1, role, content, '[]', now);
+  q.touchStory.run(now, storyId);
+  return getMessage(storyId, id);
+}
+
+/** Nuovo testo per un messaggio (e, se indicate, le versioni da scorrere). */
+export function setMessage(storyId, id, content, { variants } = {}) {
+  const m = getMessage(storyId, id);
+  if (!m) return null;
+  q.updateMessage.run(content, JSON.stringify(variants ?? m.variants), id);
+  q.touchStory.run(Date.now(), storyId);
+  return getMessage(storyId, id);
+}
+
+/** Toglie un messaggio e tutti quelli dopo («riavvolgi da qui»). */
+export function rewind(storyId, id) {
+  const r = q.message.get(String(id || ''), storyId);
+  if (!r) return 0;
+  return Number(q.deleteFrom.run(storyId, r.seq).changes);
+}
+
+// ---- Scenari creati ----
+const scenario = (r) => r && ({ ...normalizeScenario(json(r.data, {})), id: r.id, source: r.source, characterId: r.character_id, ownerId: r.owner_id });
+
+export function addScenario(ownerId, characterId, source, data) {
+  const id = `${source === 'suggested' ? 'sug' : 'my'}-${randomUUID()}`;
+  q.insertScenario.run(id, ownerId, characterId || null, source, JSON.stringify(normalizeScenario(data)), Date.now());
+  return scenario(q.scenario.get(id));
+}
+export const getScenario = (id) => scenario(q.scenario.get(String(id || '')));
+export const scenariosFor = (ownerId, characterId) => q.scenariosFor.all(ownerId, characterId || '').map(scenario);
+export const deleteScenario = (id) => q.deleteScenario.run(id);
+
+// ---- Preferenze ----
+export const getSettings = (ownerId) => json(q.getSettings.get(ownerId)?.data, {});
+export function setSettings(ownerId, patch) {
+  const next = { ...getSettings(ownerId), ...patch };
+  q.setSettings.run(ownerId, JSON.stringify(next));
+  return next;
+}
