@@ -54,6 +54,10 @@ The user has to earn your interest with how they treat you: attention to what yo
 Your interest in the user right now: ${i}/100, ${band}${level !== 'soft' ? '\nDon\'t go further physically than your interest allows: below 70, stop any intimate escalation in character.' : ''}\n`;
 }
 
+/**
+ * Il prompt di sistema della storia. Le parti che cambiano spesso (ricordo della scena, interesse della sfida)
+ * stanno in fondo: Ollama riusa la cache del prompt fino al primo carattere diverso.
+ */
 export function systemPrompt({ character: c, scenario: s, level, user, notes, options = {}, challenge = null }) {
   const who = userText(user);
   const relation = RELATIONS[s.relation] || RELATIONS.sconosciuti;
@@ -84,12 +88,13 @@ The scenario comes first: if it gives you a job, a place or a past that differs 
 ${INTENSITY[level] || INTENSITY.hot}${level !== 'soft' && c.intimacy === 'confidenza' ? `\n${SLOW}` : ''}
 
 ${options.autoPhoto ? PHOTO_TAG : NO_PHOTOS}
-${chapterText(s, options.chapter)}${challengeText(challenge, level)}${sceneText(options.scene)}
+${chapterText(s, options.chapter)}
 # Who you are
 ## Personality
 ${c.personality || '(not specified: improvise a coherent personality and keep it)'}
 ${c.life ? `\n## Your usual life (background; the scenario wins where it differs)\n${c.life}\n` : ''}${c.speech ? `\n## How you talk\n${c.speech}\n` : ''}${c.boundaries ? `\n## Your boundaries\n${c.boundaries}\n` : ''}${c.look ? `\n## Your appearance\n${c.look}\n` : ''}${notes ? `\n# Things to remember in this story (written by the user)\n${notes}\n` : ''}
-${finalChecks(c, user)}`;
+${finalChecks(c, user)}
+${sceneText(options.scene)}${challengeText(challenge, level)}`;
 }
 
 /**

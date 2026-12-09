@@ -4,11 +4,9 @@ import * as llm from './llm.js';
 import * as source from './source.js';
 import { profile } from './auth.js';
 import { capOf, normalizeScenario } from './scenarios.js';
-import { scenarioFromIdeaPrompt } from './prompt.js';
-import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt, takePhotoTag, nextChapter, scenePrompt } from './prompt.js';
+import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt, scenarioFromIdeaPrompt, takePhotoTag, nextChapter, scenePrompt, objectiveWon, LEAVE } from './prompt.js';
 import * as media from './media.js';
 import * as challenge from './challenge.js';
-import { objectiveWon, LEAVE } from './prompt.js';
 
 /**
  * Un turno di una storia: apertura, risposta, «continua» e «rigenera». Il testo arriva a pezzi (onText)
@@ -51,8 +49,9 @@ export async function generate(story, mode, { onText, onWait, onChallenge, signa
     if (ch && ch.lost && (mode === 'reply' || mode === 'continue')) throw httpError(400, 'La storia è finita: riavvolgi il tuo ultimo messaggio per riprovare');
     if (ch && history.at(-1)?.role === 'user' && (mode === 'reply' || mode === 'regenerate')) {
       const character = source.getCharacter(story.characterId);
+      // se il giudice non risponde la storia va avanti lo stesso, senza punteggio per questo messaggio
       verdict = (mode === 'regenerate' && challenge.entryFor(story, history.at(-1).id))
-        || (character && await challenge.judge(story, { character, history, model: modelOf(story.ownerId) }));
+        || (character && await challenge.judge(story, { character, history, model: modelOf(story.ownerId) }).catch((e) => { console.warn(`[dreamz] giudice della sfida: ${e.message}`); return null; }));
       if (verdict) { story = db.getStory(story.id); onChallenge?.(verdict); }
     }
     const { character, system } = context(story);

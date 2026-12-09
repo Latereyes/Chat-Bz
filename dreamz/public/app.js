@@ -422,7 +422,7 @@ function writeScenario(c, refresh) {
     try {
       draft = await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/draft`, { method: 'POST', body: { idea } });
       for (const k of ['title', 'place', 'setting', 'charRole', 'userRole', 'relation']) if (form.elements[k] && draft[k]) form.elements[k].value = draft[k];
-      level = draft.level;
+      level = ORDER.indexOf(draft.level) > ORDER.indexOf(c.cap) ? c.cap : draft.level;
       el.querySelectorAll('.levels button').forEach((x) => x.classList.toggle('on', x.dataset.l === level));
       el.querySelector('#chap-list').innerHTML = (draft.chapters || []).map((ch, i) => `<div class="chap-row"><b>${i + 1}.</b>
         <input type="text" data-c="${i}" data-k="title" maxlength="40" value="${esc(ch.title)}" placeholder="Titolo">
