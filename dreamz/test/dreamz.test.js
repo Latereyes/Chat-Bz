@@ -87,12 +87,11 @@ async function call(p, { method = 'GET', body } = {}) {
   return { status: res.status, data };
 }
 
-test('scenari: intensità mai oltre il tetto del personaggio', async () => {
-  const { effectiveLevel, forCharacter, CATALOG, normalizeScenario } = await import('../src/scenarios.js');
-  assert.equal(effectiveLevel('explicit', { intimacy: 'mai' }), 'soft');
+test('scenari: lo scenario vince sulla scheda, anche sull\'intimità', async () => {
+  const { effectiveLevel, CATALOG, normalizeScenario } = await import('../src/scenarios.js');
+  assert.equal(effectiveLevel('explicit', { intimacy: 'mai' }), 'explicit');
   assert.equal(effectiveLevel('explicit', { intimacy: 'aperta' }), 'explicit');
   assert.equal(effectiveLevel('boh', { intimacy: 'aperta' }), 'hot');
-  assert.ok(forCharacter({ intimacy: 'mai' }).every((s) => s.category !== 'Piccante'));
   assert.equal(new Set(CATALOG.map((s) => s.id)).size, CATALOG.length);
   for (const s of CATALOG) assert.deepEqual(normalizeScenario(s).setting, s.setting);
   assert.equal(normalizeScenario({ cover: { colors: ['red', 'x'] } }).cover.colors.length, 2);
@@ -149,8 +148,8 @@ test('galleria: solo i propri personaggi, con avatar', async () => {
   assert.equal(img.status, 200);
   assert.equal((await call('/api/characters/char-other-0003')).status, 404);
   const sam = await call('/api/characters/char-sam-000002');
-  assert.equal(sam.data.character.cap, 'soft');
-  assert.ok(sam.data.scenarios.every((s) => s.level === 'soft'));
+  assert.equal(sam.data.character.cap, 'explicit');   // intimità «mai» nella scheda, ma qui vince lo scenario
+  assert.ok(sam.data.scenarios.some((s) => s.level === 'explicit'));
 });
 
 test('storia: apertura, risposta in streaming, rigenera, continua, riavvolgi', async () => {
@@ -271,9 +270,9 @@ test('modalità sfida: interesse, obiettivo, finale e riprova', async () => {
   assert.equal(off.data.options.challenge, null);
 });
 
-test('il tetto del personaggio vale anche se la storia chiede di più', async () => {
+test('l\'intensità scelta per la storia vale anche oltre la scheda', async () => {
   const s = await call('/api/stories', { method: 'POST', body: { characterId: 'char-sam-000002', scenarioId: 'domenica', level: 'explicit' } });
-  assert.equal(s.data.level, 'soft');
+  assert.equal(s.data.level, 'explicit');
   const other = await call('/api/stories', { method: 'POST', body: { characterId: 'char-other-0003', scenarioId: 'domenica' } });
   assert.equal(other.status, 404);
 });
@@ -283,7 +282,7 @@ test('scenari tuoi e su misura, suggerimenti', async () => {
   assert.equal(mine.data.source, 'custom');
   const invented = await call('/api/characters/char-sam-000002/scenarios/invent', { method: 'POST' });
   assert.equal(invented.data[0].title, 'Festival');
-  assert.equal(invented.data[0].level, 'soft');   // Sam: intimità chiusa
+  assert.equal(invented.data[0].level, 'explicit');   // Sam: intimità chiusa nella scheda, ma vince lo scenario
   const page = (await call('/api/characters/char-giulia-0001')).data;
   assert.ok(page.scenarios.some((s) => s.title === 'Lezione di guida'));
   assert.ok(!page.scenarios.some((s) => s.title === 'Festival'));   // inventato per Sam, non per Giulia

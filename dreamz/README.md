@@ -31,7 +31,7 @@ Oppure doppio clic su `dreamz/start.bat`. L'interfaccia è su `http://localhost:
   - del **catalogo** (`src/scenarios.js`, una dozzina);
   - **tuoi**: «Scrivi il tuo scenario», per un personaggio o per tutti;
   - **su misura**: «Inventa scenari su misura» chiede a Gemma tre scenari adatti a quel personaggio.
-- **Intensità**: Romantica, Sensuale o Esplicita, scelta all'inizio e cambiabile dal menu della storia. Mai oltre il limite di intimità della scheda di ChatBz: con «Mai» le storie restano romantiche e gli scenari piccanti non compaiono.
+- **Intensità**: Romantica, Sensuale o Esplicita, scelta all'inizio e cambiabile dal menu della storia. Lo scenario vince sulla scheda di ChatBz, anche sul limite di intimità (scelta di Andrea, 2026-12-09): la scheda dà aspetto, modo di parlare e carattere di base, lo scenario tutto il resto.
 - **La storia**: il personaggio apre la scena, poi si gioca. *Tra asterischi* le azioni, ((tra doppie parentesi)) le indicazioni fuori storia. Sotto ogni messaggio: rigenera (con le frecce per scegliere la versione), correggi, riavvolgi da qui. Sopra il campo di testo: «Continua» (il personaggio va avanti senza aspettarti) e «Suggerisci» (tre idee per la tua mossa). Nel menu ⋯: cose da ricordare in questa storia, intensità, elimina.
 - **Impostazioni**: il modello di Ollama che scrive le storie (predefinito Gemma 12B).
 
@@ -52,7 +52,7 @@ Oppure doppio clic su `dreamz/start.bat`. L'interfaccia è su `http://localhost:
 
 - `server.js`: rotte.
 - `src/source.js`: lettura di personaggi e utenti di ChatBz (sola lettura).
-- `src/scenarios.js`: catalogo degli scenari, intensità e tetto del personaggio.
+- `src/scenarios.js`: catalogo degli scenari, intensità (`capOf` è il punto unico se un giorno servisse di nuovo un tetto).
 - `src/prompt.js`: prompt del personaggio nello scenario (in inglese), taglio della cronologia, suggerimenti, scenari su misura.
 - `src/stories.js`: un turno della storia (apertura, risposta, continua, rigenera).
 - `src/llm.js`: Ollama (solo testo) e turno sulla GPU tramite l'agent.

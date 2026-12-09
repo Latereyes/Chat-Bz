@@ -59,7 +59,7 @@ export async function status() {
 function cardOf(story) {
   const raw = source.rawCard(story.characterId);
   if (!raw) throw httpError(410, 'Il personaggio di questa storia non c\'è più in ChatBz');
-  // il tetto lo decide già l'intensità della storia (scenarios.js lo limita con l'intimità del personaggio)
+  // il tetto lo decide l'intensità della storia: in Dreamz lo scenario vince sull'intimità della scheda
   return { ...normalizeCard(raw), intimacy: 'aperta' };
 }
 

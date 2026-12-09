@@ -214,8 +214,10 @@ const byId = new Map(CATALOG.map((s) => [s.id, s]));
 export const getBuiltin = (id) => byId.get(id) || null;
 
 /** Tetto del personaggio (scheda di ChatBz: «Intimità») → intensità massima. */
-export function capOf(character) {
-  return character?.intimacy === 'mai' ? 'soft' : 'explicit';
+export function capOf(character) {   // eslint-disable-line no-unused-vars
+  // Andrea, 2026-12-09: in Dreamz lo scenario vince sulla scheda, anche sull'intimità di ChatBz.
+  // Resta la funzione (e il nome «tetto») così, se un giorno servisse di nuovo, si cambia solo qui.
+  return 'explicit';
 }
 
 /** L'intensità chiesta, mai oltre il tetto del personaggio. */

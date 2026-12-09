@@ -172,7 +172,7 @@ async function characterPage(id) {
     <section class="hero">
       <div class="pic">${pic(c)}
         <div class="pic-info"><h1>${esc(c.name)} <small>${c.age}</small></h1>
-          ${c.cap === 'soft' ? '<span class="badge soft">Solo storie romantiche</span>' : ''}</div></div>
+</div></div>
       <div class="hero-text">
         <div class="bio clamp" id="bio">${esc(bio)}</div>
         ${bio.length > 260 ? '<button class="link" id="more">Leggi tutto</button>' : ''}
@@ -298,7 +298,7 @@ function storyRow(s) {
   </div>`;
 }
 
-/** Livelli dell'intensità, con quelli oltre il tetto del personaggio spenti. */
+/** Livelli dell'intensità (capOf nel server decide se qualcuno è spento: per ora nessuno). */
 const LEVEL_HINT = { soft: 'Flirt, baci, tensione', hot: 'Sensuale, può accendersi', explicit: 'Senza filtri' };
 const LEVEL_ICON = { soft: '💗', hot: '🔥', explicit: '🌶️' };
 function levelPicker(cap, current) {
