@@ -8,6 +8,7 @@ import * as db from './src/db.js';
 import * as llm from './src/llm.js';
 import * as stories from './src/stories.js';
 import * as media from './src/media.js';
+import * as challenge from './src/challenge.js';
 import { CATALOG, LEVELS, CATEGORIES, getBuiltin, forCharacter, capOf, effectiveLevel, snapshot, normalizeScenario } from './src/scenarios.js';
 
 /**
@@ -101,7 +102,18 @@ app.get('/api/characters/:id', wrap(async (req, res) => {
 app.post('/api/characters/:id/scenarios/invent', wrap(async (req, res) => {
   const c = ownCharacter(req);
   const made = await stories.inventScenarios(req.user.id, c);
-  res.json(made.map((s) => publicScenario(s, c)));
+  // copertina subito, in fila dopo il resto (se ComfyUI c'è): la galleria la mostra appena pronta
+  if ((await media.status()).photo) for (const s of made) await media.requestCover(req.user.id, c, s).catch(() => {});
+  const covers = media.coversOf(req.user.id, c.id);
+  res.json(made.map((s) => publicScenario(s, c, covers)));
+}));
+
+/** «Crea con Gemma»: uno scenario completo da un'idea in una riga, da rileggere prima di salvarlo. */
+app.post('/api/characters/:id/scenarios/draft', wrap(async (req, res) => {
+  const c = ownCharacter(req);
+  const idea = String(req.body?.idea || '').trim().slice(0, 600);
+  if (idea.length < 4) throw httpError(400, 'Scrivi la tua idea, anche in una riga');
+  res.json(await stories.draftScenario(req.user.id, c, idea));
 }));
 
 /** Scenario del personaggio (del catalogo o tuo), per le copertine. */
@@ -141,7 +153,9 @@ app.post('/api/scenarios', wrap(async (req, res) => {
   const c = characterId ? ownCharacter(req, characterId) : null;
   if (!String(data.setting || '').trim()) throw httpError(400, 'Scrivi almeno la situazione di partenza');
   const s = db.addScenario(req.user.id, c?.id, 'custom', data);
-  res.json(publicScenario(s, c));
+  // copertina subito, se ComfyUI c'è (come per gli scenari inventati)
+  if (c && (await media.status()).photo) await media.requestCover(req.user.id, c, s).catch(() => {});
+  res.json(publicScenario(s, c, c ? media.coversOf(req.user.id, c.id) : undefined));
 }));
 
 app.delete('/api/scenarios/:id', wrap(async (req, res) => {
@@ -152,6 +166,12 @@ app.delete('/api/scenarios/:id', wrap(async (req, res) => {
 }));
 
 // ---- Storie ----
+/** Finale della modalità sfida: 'win' (conquistato), 'lose' (se n'è andata) o null. */
+function endingOf(s) {
+  const ch = challenge.state(s);
+  return ch ? (ch.lost ? 'lose' : ch.won ? 'win' : 'playing') : null;
+}
+
 function storySummary(s) {
   const c = source.getCharacter(s.characterId);
   const last = db.lastMessage(s.id);
@@ -161,6 +181,7 @@ function storySummary(s) {
     character: c ? publicCharacter(c) : { id: s.characterId, name: 'Personaggio eliminato', avatarUrl: null },
     last: last ? { role: last.role, text: last.content.replace(/\s+/g, ' ').slice(0, 140) } : null,
     running: stories.isRunning(s.id),
+    ending: endingOf(s),
   };
 }
 
@@ -174,7 +195,7 @@ app.get('/api/stories', wrap(async (req, res) => res.json(db.listStories(req.use
 
 /** Nuova storia: personaggio + scenario (del catalogo, tuo, o scritto al volo) + intensità. */
 app.post('/api/stories', wrap(async (req, res) => {
-  const { characterId, scenarioId, scenario: inline, level } = req.body || {};
+  const { characterId, scenarioId, scenario: inline, level, challenge: diff } = req.body || {};
   const c = ownCharacter(req, characterId);
   let sc = null;
   if (scenarioId) {
@@ -190,7 +211,8 @@ app.post('/api/stories', wrap(async (req, res) => {
   } else throw httpError(400, 'Scegli uno scenario');
   const lvl = effectiveLevel(level || sc.level, c);
   const story = db.createStory(req.user.id, c.id, snapshot(sc), lvl);
-  res.json(storySummary(story));
+  if (challenge.initial(diff)) db.setOptions(story.id, { challenge: challenge.initial(diff) });
+  res.json(storySummary(db.getStory(story.id)));
 }));
 
 app.get('/api/stories/:id', wrap(async (req, res) => {
@@ -200,13 +222,15 @@ app.get('/api/stories/:id', wrap(async (req, res) => {
 }));
 
 /** Opzioni della storia che vede il browser (il ricordo della scena solo da leggere). */
-const publicOptions = (s) => ({ autoPhoto: !!s.options?.autoPhoto, chapter: s.options?.chapter || 0, scene: s.options?.scene || null });
+const publicOptions = (s) => ({ autoPhoto: !!s.options?.autoPhoto, chapter: s.options?.chapter || 0, scene: s.options?.scene || null,
+  challenge: challenge.publicState(s, source.getCharacter(s.characterId)) });
 
 app.patch('/api/stories/:id', wrap(async (req, res) => {
   const s = ownStory(req);
   const c = source.getCharacter(s.characterId);
-  const { notes, level, autoPhoto } = req.body || {};
+  const { notes, level, autoPhoto, challenge: diff } = req.body || {};
   if (autoPhoto !== undefined) db.setOptions(s.id, { autoPhoto: !!autoPhoto });
+  if (diff !== undefined) db.setOptions(s.id, { challenge: challenge.initial(diff) });   // si ricomincia da capo
   const next = db.updateStory(s, {
     notes: notes !== undefined ? String(notes).trim().slice(0, 2000) : undefined,
     level: level !== undefined ? effectiveLevel(level, c) : undefined,
@@ -237,6 +261,7 @@ async function streamTurn(req, res, story, mode, before) {
   try {
     const message = await stories.generate(story, mode, {
       signal: ctrl.signal,
+      onChallenge: (v) => send({ type: 'challenge', verdict: { delta: v.delta, why: v.why, interest: v.interest, met: v.met, near: v.near, end: v.end } }),
       onText: (text) => send({ type: 'text', text }),
       onWait: (label) => send({ type: 'wait', label }),
     });
@@ -251,6 +276,7 @@ app.post('/api/stories/:id/messages', wrap(async (req, res) => {
   const s = ownStory(req);
   const content = String(req.body?.content || '').trim().slice(0, 4000);
   if (!content) throw httpError(400, 'Messaggio vuoto');
+  if (challenge.state(s)?.lost) throw httpError(400, 'L\'incontro è finito: riavvolgi il tuo ultimo messaggio per riprovare');
   await streamTurn(req, res, s, 'reply', () => db.addMessage(s.id, 'user', content));
 }));
 
@@ -269,6 +295,8 @@ app.post('/api/stories/:id/chapter', wrap(async (req, res) => {
   const n = s.scenario.chapters?.length || 0;
   const next = (s.options?.chapter || 0) + 1;
   if (next >= n) throw httpError(400, n ? 'Sei già all\'ultimo capitolo' : 'Questo scenario non ha capitoli');
+  const ch = challenge.state(s);
+  if (ch && !ch.met) throw httpError(400, 'Prima raggiungi l\'obiettivo di questo capitolo');
   if (stories.isRunning(s.id)) throw httpError(409, 'Sta già scrivendo: aspetta la risposta');
   db.setOptions(s.id, { chapter: next });
   await streamTurn(req, res, db.getStory(s.id), 'chapter');
@@ -300,8 +328,8 @@ app.delete('/api/stories/:id/messages/:mid', wrap(async (req, res) => {
 // ---- Foto e video della scena (src/media.js): rispondono subito, la generazione va avanti in coda ----
 const PHOTO_LEVELS = ['neutral', 'sensual', 'explicit'];
 app.post('/api/stories/:id/photo', wrap(async (req, res) => {
-  const { hint, level, messageId } = req.body || {};
-  res.json(await media.requestPhoto(ownStory(req), { hint: String(hint || ''), level: PHOTO_LEVELS.includes(level) ? level : null, messageId }));
+  const { hint, level, messageId, shot } = req.body || {};
+  res.json(await media.requestPhoto(ownStory(req), { hint: String(hint || ''), level: PHOTO_LEVELS.includes(level) ? level : null, messageId, shot: String(shot || '') }));
 }));
 app.post('/api/stories/:id/video', wrap(async (req, res) => {
   const { hint, seconds, sourceId } = req.body || {};

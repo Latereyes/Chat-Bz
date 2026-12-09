@@ -172,7 +172,7 @@ async function characterPage(id) {
     <section class="hero">
       <div class="pic">${pic(c)}
         <div class="pic-info"><h1>${esc(c.name)} <small>${c.age}</small></h1>
-          ${c.cap === 'soft' ? '<span class="badge soft">Solo storie romantiche</span>' : ''}</div></div>
+</div></div>
       <div class="hero-text">
         <div class="bio clamp" id="bio">${esc(bio)}</div>
         ${bio.length > 260 ? '<button class="link" id="more">Leggi tutto</button>' : ''}
@@ -255,6 +255,7 @@ async function characterPage(id) {
       } catch (err) { fail(err); }
       inventing = false;
       draw();
+      pollCovers();
       return;
     }
     const b = e.target.closest('[data-i]');
@@ -291,13 +292,13 @@ function storyRow(s) {
     <div class="av">${pic(s.character)}<span class="emo">${esc(s.scenario.cover?.emoji || '✨')}</span></div>
     <div class="txt">
       <div class="t1"><b>${esc(s.character.name)}</b><span class="when">${ago(s.updatedAt)}</span></div>
-      <div class="t3">${esc(s.scenario.title)} ${levelBadge(s.level)}</div>
+      <div class="t3">${esc(s.scenario.title)} ${levelBadge(s.level)}${s.ending === 'win' ? '<span class="badge win">🏆 Conquistata</span>' : s.ending === 'lose' ? '<span class="badge lose">💔 Finita male</span>' : s.ending === 'playing' ? '<span class="badge">🎯 Sfida</span>' : ''}</div>
       <div class="t2">${s.last ? `${s.last.role === 'user' ? 'Tu: ' : ''}${esc(s.last.text)}` : 'Non ancora iniziata'}</div>
     </div>
   </div>`;
 }
 
-/** Livelli dell'intensità, con quelli oltre il tetto del personaggio spenti. */
+/** Livelli dell'intensità (capOf nel server decide se qualcuno è spento: per ora nessuno). */
 const LEVEL_HINT = { soft: 'Flirt, baci, tensione', hot: 'Sensuale, può accendersi', explicit: 'Senza filtri' };
 const LEVEL_ICON = { soft: '💗', hot: '🔥', explicit: '🌶️' };
 function levelPicker(cap, current) {
@@ -311,6 +312,13 @@ function bindLevels(el, onPick) {
     onPick(b.dataset.l);
   };
 }
+
+/** Modalità sfida: difficoltà (le soglie vere stanno nel server, src/challenge.js). */
+const DIFF = { facile: { label: '😊 Facile', hint: 'Si lascia conquistare in fretta' }, normale: { label: '😏 Normale', hint: 'Devi meritartela' }, difficile: { label: '😈 Difficile', hint: 'Ogni passo falso pesa' } };
+const MODE_NOTE = {
+  '': 'Il personaggio ti segue dove vuoi portare la storia.',
+  sfida: 'Il personaggio non dice sempre di sì: il suo interesse sale e scende con quello che scrivi, ogni capitolo ha un obiettivo da conquistare e, se l\'interesse arriva a zero, l\'incontro finisce.',
+};
 
 function scenarioDialog(c, s, refresh) {
   let level = s.level;
@@ -328,6 +336,10 @@ function scenarioDialog(c, s, refresh) {
         ${s.chapters?.length ? `<div>📖 Capitoli: ${s.chapters.map((t, i) => `<b>${i + 1}.</b> ${esc(t)}`).join(' · ')}</div>` : ''}
       </div>
       <div class="field"><span class="label">Intensità della storia</span>${levelPicker(c.cap, level)}</div>
+      <div class="field"><span class="label">Come giocare</span>
+        <div class="chips" id="mode"><button type="button" class="chip on" data-m="">📖 Storia libera</button><button type="button" class="chip" data-m="sfida">🎯 Sfida</button></div>
+        <div class="chips" id="diff" hidden>${Object.entries(DIFF).map(([k, d]) => `<button type="button" class="chip${k === 'normale' ? ' on' : ''}" data-d="${k}" title="${esc(d.hint)}">${d.label}</button>`).join('')}</div>
+        <p class="note" id="mode-note">${MODE_NOTE['']}</p></div>
       <details class="more"><summary>Cosa legge ${esc(c.name)} (in inglese, per il modello)</summary>
         <p>${esc(s.setting)}</p>${s.charRole ? `<p><b>Ruolo:</b> ${esc(s.charRole)}</p>` : ''}${s.userRole ? `<p><b>Tu:</b> ${esc(s.userRole)}</p>` : ''}</details>
       <div class="foot">
@@ -336,10 +348,27 @@ function scenarioDialog(c, s, refresh) {
       </div>
     </div>`);
   bindLevels(el, (l) => { level = l; });
+  let mode = '';
+  let diff = 'normale';
+  el.querySelector('#mode').onclick = (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    mode = b.dataset.m;
+    el.querySelectorAll('#mode .chip').forEach((x) => x.classList.toggle('on', x === b));
+    el.querySelector('#diff').hidden = !mode;
+    el.querySelector('#mode-note').textContent = mode ? `${MODE_NOTE.sfida} ${DIFF[diff].hint}.` : MODE_NOTE[''];
+  };
+  el.querySelector('#diff').onclick = (e) => {
+    const b = e.target.closest('[data-d]');
+    if (!b) return;
+    diff = b.dataset.d;
+    el.querySelectorAll('#diff .chip').forEach((x) => x.classList.toggle('on', x === b));
+    el.querySelector('#mode-note').textContent = `${MODE_NOTE.sfida} ${DIFF[diff].hint}.`;
+  };
   el.querySelector('#go').onclick = async (e) => {
     e.currentTarget.disabled = true;
     try {
-      const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level } });
+      const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level, challenge: mode ? diff : null } });
       closeModal();
       location.hash = `#/s/${story.id}`;
     } catch (err) { fail(err); e.currentTarget.disabled = false; }
@@ -361,7 +390,12 @@ function writeScenario(c, refresh) {
   const el = openModal(`
     <div class="inner">
       <h3>Il tuo scenario</h3>
-      <p class="sub">Scrivi la situazione come la racconteresti a un amico: ${esc(c.name)} la interpreta restando sé.</p>
+      <div class="idea">
+        <label class="field"><span>💡 La tua idea, anche in una riga</span><textarea id="idea" maxlength="600" rows="2" placeholder="Es. bloccati in ascensore con la mia capa la vigilia di Natale"></textarea></label>
+        <button type="button" class="btn primary" id="gen">✨ Crea con Gemma</button>
+        <p class="note">Gemma scrive tutto lo scenario, con i 3 capitoli e i loro obiettivi: poi lo rileggi e lo correggi qui sotto prima di salvarlo.</p>
+      </div>
+      <p class="sub">Oppure scrivi tu la situazione, come la racconteresti a un amico: ${esc(c.name)} la interpreta restando sé.</p>
       <form id="f">
         <label class="field"><span>Titolo</span><input type="text" name="title" maxlength="80" placeholder="Es. Lezione di guida" required></label>
         <label class="field"><span>Dove inizia</span><input type="text" name="place" maxlength="160" placeholder="Es. un parcheggio vuoto, di domenica mattina"></label>
@@ -370,17 +404,43 @@ function writeScenario(c, refresh) {
         <label class="field"><span>Il tuo ruolo (facoltativo)</span><input type="text" name="userRole" maxlength="800" placeholder="Es. Sei l'allievo più disastroso che abbia mai avuto"></label>
         <label class="field"><span>Tra voi</span><select name="relation">${Object.entries(RELATIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
         <div class="field"><span class="label">Intensità</span>${levelPicker(c.cap, level)}</div>
+        <div class="field" id="chaps" hidden><span class="label">Capitoli e obiettivi della sfida</span><div id="chap-list"></div></div>
         <label class="check"><input type="checkbox" name="all"> Valido per tutti i personaggi, non solo ${esc(c.name)}</label>
         <div class="foot"><button type="button" class="btn" data-close>Annulla</button><button class="btn" name="save" value="save">Salva</button><button class="btn primary" name="save" value="play">Salva e gioca</button></div>
       </form>
     </div>`);
   bindLevels(el, (l) => { level = l; });
-  el.querySelector('#f').onsubmit = async (e) => {
+  // bozza di Gemma: riempie il modulo; capitoli, categoria e copertina restano da parte
+  let draft = null;
+  const form = el.querySelector('#f');
+  el.querySelector('#gen').onclick = async (e) => {
+    const b = e.currentTarget;
+    const idea = el.querySelector('#idea').value.trim();
+    if (!idea) return el.querySelector('#idea').focus();
+    b.disabled = true;
+    b.innerHTML = '<span class="spinner"></span> Ci sto pensando…';
+    try {
+      draft = await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/draft`, { method: 'POST', body: { idea } });
+      for (const k of ['title', 'place', 'setting', 'charRole', 'userRole', 'relation']) if (form.elements[k] && draft[k]) form.elements[k].value = draft[k];
+      level = ORDER.indexOf(draft.level) > ORDER.indexOf(c.cap) ? c.cap : draft.level;
+      el.querySelectorAll('.levels button').forEach((x) => x.classList.toggle('on', x.dataset.l === level));
+      el.querySelector('#chap-list').innerHTML = (draft.chapters || []).map((ch, i) => `<div class="chap-row"><b>${i + 1}.</b>
+        <input type="text" data-c="${i}" data-k="title" maxlength="40" value="${esc(ch.title)}" placeholder="Titolo">
+        <input type="text" data-c="${i}" data-k="objective" maxlength="160" value="${esc(ch.objective || '')}" placeholder="🎯 Obiettivo per la sfida"></div>`).join('');
+      el.querySelector('#chaps').hidden = !draft.chapters?.length;
+      toast('Ecco la bozza: rileggila e salva');
+      form.elements.title.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) { fail(err); }
+    b.disabled = false;
+    b.textContent = '✨ Rifai con Gemma';
+  };
+  form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = Object.fromEntries(['title', 'place', 'setting', 'charRole', 'userRole', 'relation'].map((k) => [k, f.get(k)]));
+    const chapters = (draft?.chapters || []).map((ch, i) => ({ ...ch, ...Object.fromEntries([...el.querySelectorAll(`[data-c="${i}"]`)].map((x) => [x.dataset.k, x.value.trim()])) }));
     try {
-      const s = await api('/api/scenarios', { method: 'POST', body: { ...body, level, characterId: f.get('all') ? null : c.id, cover: { emoji: '✍️' } } });
+      const s = await api('/api/scenarios', { method: 'POST', body: { ...body, level, characterId: f.get('all') ? null : c.id, cover: draft?.cover || { emoji: '✍️' }, category: draft?.category, tagline: draft?.tagline, chapters } });
       if (e.submitter?.value === 'play') {
         const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level } });
         closeModal();
@@ -419,9 +479,11 @@ async function storyPage(id) {
         <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <em id="lvl">${LEVELS[story.level]}</em><span id="chap"></span></span></div>
         <button class="icon-btn" id="menu-btn" title="Altro">⋯</button>
       </div>
+      <div class="chal" id="chal" hidden></div>
       <div class="msgs" id="msgs"><div class="msgs-inner" id="list"></div></div>
       <div class="composer">
         <div class="composer-inner">
+          <div class="lost" id="lost" hidden><span>💔 <b>L'incontro è finito:</b> ${esc(c.name)} ne ha avuto abbastanza.</span><button class="btn primary" id="retry">⤺ Riprova dal tuo ultimo messaggio</button></div>
           <div class="suggestions" id="sugg" hidden></div>
           <div class="quick">
             <button id="cont" title="Il personaggio va avanti senza aspettarti">▶ Continua</button>
@@ -493,6 +555,7 @@ async function storyPage(id) {
   }
   const addMedia = (items) => { current.story.media.push(...items); refreshMedia(); pollMedia(); };
 
+  const SHOT_LABEL = { pov: '👀 Il tuo sguardo', selfie: '🤳 Selfie', candid: '🚶 Da qualche passo', wide: '🏞️ Da lontano', angle: '📐 Angolo insolito' };
   const ALLOWED = { soft: ['neutral'], hot: ['neutral', 'sensual'], explicit: ['neutral', 'sensual', 'explicit'] };
   function photoDialog() {
     let level = '';
@@ -503,6 +566,9 @@ async function storyPage(id) {
       <div class="field-label">Filtro</div>
       <div class="chips" id="plv"><button class="chip on" data-v="">✨ Automatico</button>${allowed.map((l) => `<button class="chip" data-v="${l}">${PHOTO_LV[l]}</button>`).join('')}</div>
       <p class="note">Automatico: lo decide la scena, mai oltre l'intensità della storia (${LEVELS[current.story.level]}).</p>
+      <div class="field-label">Inquadratura</div>
+      <div class="chips" id="shot"><button class="chip on" data-s="">🎲 Varia</button>${Object.entries(SHOT_LABEL).map(([k, v]) => `<button class="chip" data-s="${k}">${v}</button>`).join('')}</div>
+      <p class="note">Ci sei solo tu a guardare: in foto c'è solo ${esc(c.name)}. «Varia» cambia inquadratura a ogni foto.</p>
       <div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">📷 Scatta</button></div></div>`);
     el.querySelector('#plv').onclick = (e) => {
       const b = e.target.closest('[data-v]');
@@ -510,9 +576,16 @@ async function storyPage(id) {
       level = b.dataset.v;
       el.querySelectorAll('#plv .chip').forEach((x) => x.classList.toggle('on', x === b));
     };
+    let shot = '';
+    el.querySelector('#shot').onclick = (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      shot = b.dataset.s;
+      el.querySelectorAll('#shot .chip').forEach((x) => x.classList.toggle('on', x === b));
+    };
     el.querySelector('#ok').onclick = async (e) => {
       e.currentTarget.disabled = true;
-      try { addMedia([await api(`/api/stories/${sid}/photo`, { method: 'POST', body: { hint: el.querySelector('#hint').value, level } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
+      try { addMedia([await api(`/api/stories/${sid}/photo`, { method: 'POST', body: { hint: el.querySelector('#hint').value, level, shot } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
     };
   }
   function videoDialog(sourceId) {
@@ -563,18 +636,37 @@ async function storyPage(id) {
       <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
     el.querySelector('.gallery')?.addEventListener('click', (e) => { const t = e.target.closest('[data-g]'); if (t) showMedia(done[Number(t.dataset.g)]); });
   }
-  /** Capitolo in corso nella testata e pulsante «Avanti» per il successivo. */
+  /** Modalità sfida: interesse, obiettivo del capitolo, ultimo giudizio; a zero si può solo riprovare. */
+  let flash = null;
+  function drawChallenge() {
+    const ch = current.story.options.challenge;
+    const box = $('#chal');
+    box.hidden = !ch;
+    $('.composer').classList.toggle('ended', !!ch?.lost);
+    $('#lost').hidden = !ch?.lost;
+    if (!ch) return;
+    const mood = ch.interest >= 70 ? '😍' : ch.interest >= 45 ? '🙂' : ch.interest > 20 ? '😐' : '🥶';
+    box.innerHTML = `<div class="meter" title="Interesse di ${esc(c.name)}: ${ch.interest} su 100 (sfida ${esc(ch.label)}). La tacca è quanto serve per l'obiettivo.">
+        <span class="mood">${mood}</span><div class="track${ch.warn ? ' warn' : ''}"><i style="width:${ch.interest}%"></i><b style="left:${ch.need}%"></b></div><span class="num">${ch.interest}</span>
+        ${flash ? `<span class="delta ${flash.delta >= 0 ? 'up' : 'down'}">${flash.delta >= 0 ? '+' : ''}${flash.delta}${flash.why ? ` · ${esc(flash.why)}` : ''}</span>` : ''}</div>
+      ${ch.won ? '<div class="obj ok">🏆 Finale conquistato! Puoi continuare la storia quanto vuoi.</div>'
+        : ch.objective ? `<div class="obj${ch.met ? ' ok' : ''}">${ch.met ? '✅' : '🎯'} ${esc(ch.objective)}${ch.met ? ' <small>fatto: vai avanti con ⏭</small>' : flash?.near ? ' <small>ci sei quasi, ma serve più interesse</small>' : ''}</div>` : ''}
+      ${ch.warn && !ch.lost ? `<div class="obj warn">⚠️ ${esc(c.name)} si sta stancando: ancora un passo falso e se ne va</div>` : ''}`;
+  }
+  /** Capitolo in corso nella testata e pulsante «Avanti» per il successivo (nella sfida, solo a obiettivo raggiunto). */
   function drawChapter() {
     const i = current.story.options.chapter || 0;
     $('#chap').textContent = chapters.length ? ` · Cap. ${i + 1}/${chapters.length}` : '';
     $('#chap').title = chapters[i] ? `${chapters[i].title}: ${chapters[i].goal}` : '';
-    const next = chapters[i + 1];
+    const ch = current.story.options.challenge;
+    const next = ch && !ch.met ? null : chapters[i + 1];
     $('#next').hidden = !next;
+    drawChallenge();
     if (next) { $('#next').textContent = `⏭ ${next.title}`; $('#next').title = `Avanti al capitolo ${i + 2}: ${next.title}`; }
   }
   function mediaDetails(x) {
     openModal(`<div class="inner"><h3>${x.type === 'video' ? '🎬 Video' : '📷 Foto'}</h3>
-      ${x.levelText ? `<p class="sub">Filtro: ${esc(x.levelText)}</p>` : ''}
+      ${x.levelText ? `<p class="sub">Filtro: ${esc(x.levelText)}${x.shotText ? ` · Inquadratura: ${esc(x.shotText)}` : ''}</p>` : ''}
       ${x.hint ? `<div class="field-label">Cosa avevi chiesto</div><p>${esc(x.hint)}</p>` : ''}
       <div class="field-label">Prompt</div><pre class="prompt">${esc(x.prompt || '(ancora da scrivere)')}</pre>
       <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
@@ -629,6 +721,7 @@ async function storyPage(id) {
   /** Fa scrivere il personaggio: il testo compare man mano in una bolla nuova (o al posto della risposta rigenerata). */
   function run(path, body, { replaceLast = false } = {}) {
     $('#sugg').hidden = true;
+    if (!replaceLast) flash = null;
     busy(true);
     let bubble = null;
     let text = '';
@@ -664,6 +757,14 @@ async function storyPage(id) {
         (bubble.lastElementChild || bubble).insertAdjacentHTML('beforeend', '<span class="cursor"></span>');   // il cursore in fondo all'ultima riga
         const m = $('#msgs');
         if (m.scrollHeight - m.scrollTop - m.clientHeight < 160) scrollDown();
+      } else if (evt.type === 'challenge') {
+        const ch = current.story.options.challenge;
+        flash = evt.verdict;
+        if (ch) {
+          Object.assign(ch, { interest: evt.verdict.interest, warn: evt.verdict.interest <= 20, met: ch.met || evt.verdict.met });
+          drawChallenge();
+          if (evt.verdict.met) toast(evt.verdict.end === 'win' ? '🏆 Finale conquistato!' : '✅ Obiettivo raggiunto!');
+        }
       } else if (evt.type === 'done') {
         const msgs = current.story.messages;
         if (replaceLast) msgs[msgs.length - 1] = evt.message; else msgs.push(evt.message);
@@ -703,6 +804,20 @@ async function storyPage(id) {
   $('#cont').onclick = () => run(`/api/stories/${encodeURIComponent(id)}/continue`);
   $('#photo').onclick = photoDialog;
   $('#next').onclick = () => run(`/api/stories/${sid}/chapter`);
+  $('#retry').onclick = async () => {
+    const m = current.story.messages.findLast((x) => x.role === 'user');
+    if (!m) return;
+    try {
+      await api(`/api/stories/${sid}/messages/${m.id}`, { method: 'DELETE' });
+      flash = null;
+      Object.assign(current.story, (({ messages, media, options }) => ({ messages, media, options }))(await api(`/api/stories/${sid}`)));
+      input.value = m.content;
+      render();
+      drawChapter();
+      input.focus();
+      toast('Riscrivi la tua mossa: il suo interesse è tornato com\'era');
+    } catch (err) { fail(err); }
+  };
   $('#video').onclick = () => videoDialog();
   $('#sug').onclick = async (e) => {
     const b = e.currentTarget;
@@ -759,7 +874,10 @@ async function storyPage(id) {
         const gone = new Set(current.story.messages.map((x) => x.id));
         current.story.media = current.story.media.filter((x) => gone.has(x.messageId));
         if (m.role === 'user' && !input.value) input.value = m.content;
+        try { current.story.options = (await api(`/api/stories/${sid}`)).options; } catch {}
+        flash = null;
         render();
+        drawChapter();
       }
     } catch (err) { fail(err); }
   };
@@ -770,6 +888,7 @@ async function storyPage(id) {
     if (old) { old.remove(); return; }
     $('.story').insertAdjacentHTML('beforeend', `<div class="menu">
       <button data-m="notes">📝 Cose da ricordare</button>
+      <button data-m="challenge">🎯 Sfida: ${current.story.options.challenge ? esc(current.story.options.challenge.label) : 'spenta'}</button>
       ${mediaInfo.photo ? `<button data-m="auto">${current.story.options.autoPhoto ? '✅' : '⬜'} Foto spontanee di ${esc(c.name)}</button>` : ''}
       <button data-m="gallery">🖼 Galleria della storia</button>
       ${current.story.options.scene ? '<button data-m="scene">🧭 Dove siete adesso</button>' : ''}
@@ -785,6 +904,25 @@ async function storyPage(id) {
       menu.remove();
       if (k === 'char') location.hash = `#/c/${c.id}`;
       else if (k === 'gallery') storyGallery();
+      else if (k === 'challenge') {
+        const now = current.story.options.challenge?.difficulty || '';
+        const el = openModal(`<div class="inner"><h3>🎯 Modalità sfida</h3><p class="sub">${MODE_NOTE.sfida}</p>
+          <div class="chips" id="cd"><button class="chip${now ? '' : ' on'}" data-d="">📖 Spenta</button>${Object.entries(DIFF).map(([k2, d]) => `<button class="chip${k2 === now ? ' on' : ''}" data-d="${k2}" title="${esc(d.hint)}">${d.label}</button>`).join('')}</div>
+          <p class="note">Cambiarla fa ripartire l'interesse da capo.</p>
+          <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
+        el.querySelector('#cd').onclick = async (ev2) => {
+          const b = ev2.target.closest('[data-d]');
+          if (!b || b.dataset.d === now) return;
+          try {
+            const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { challenge: b.dataset.d || null } });
+            current.story.options = r.options;
+            flash = null;
+            closeModal();
+            drawChapter();
+            toast(b.dataset.d ? `Sfida ${DIFF[b.dataset.d].label}: conquistala!` : 'Sfida spenta: storia libera');
+          } catch (err) { fail(err); }
+        };
+      }
       else if (k === 'auto') {
         try {
           const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { autoPhoto: !current.story.options.autoPhoto } });

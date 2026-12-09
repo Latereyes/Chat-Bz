@@ -287,6 +287,34 @@ body.in-story main { max-width: none; padding: 0; }
 .btn.small { min-height: 36px; padding: 0 14px; font-size: 13.5px; }
 h2 .count { font-size: 14px; color: var(--faint); font-weight: 500; margin-left: 4px; }
 
+/* ---- Modalità sfida: interesse e obiettivo sotto la testata della storia ---- */
+.chal { padding: 8px 16px 10px; border-bottom: 1px solid var(--border); background: var(--bg-sunk); display: grid; gap: 6px; }
+.chal .meter { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.chal .mood { font-size: 18px; }
+.chal .track { position: relative; flex: 1; height: 8px; border-radius: 999px; background: var(--border); overflow: visible; max-width: 260px; }
+.chal .track i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: linear-gradient(90deg, #9b5cff, #ff5c9a); transition: width .6s ease; }
+.chal .track.warn i { background: #e0884a; }
+.chal .track b { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--muted); border-radius: 1px; }
+.chal .num { font-weight: 700; min-width: 2ch; }
+.chal .delta { padding: 2px 8px; border-radius: 999px; font-size: 12px; animation: pop .4s ease; }
+.chal .delta.up { background: rgba(63, 167, 120, .18); color: #6fd3a2; }
+.chal .delta.down { background: rgba(226, 109, 109, .18); color: #ff8f8f; }
+.chal .obj { font-size: 13.5px; color: var(--muted); }
+.chal .obj.ok { color: #6fd3a2; }
+.chal .obj.warn { color: #f0a060; }
+.chal .obj small { color: var(--faint); margin-left: 4px; }
+@keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+.composer.ended .quick, .composer.ended .send-row, .composer.ended .suggestions { display: none; }
+.lost { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 6px 0; }
+.badge.win { background: rgba(63, 167, 120, .2); color: #6fd3a2; }
+.badge.lose { background: rgba(226, 109, 109, .2); color: #ff8f8f; }
+
+/* ---- «Crea con Gemma» nella finestra dello scenario ---- */
+.idea { display: grid; gap: 8px; padding: 12px; margin: 8px 0 14px; border-radius: 14px; background: var(--bg-sunk); box-shadow: inset 0 0 0 1px var(--border); }
+.idea .field { margin: 0; }
+.chap-row { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; margin-bottom: 10px; }
+.chap-row input[data-k="objective"] { grid-column: 2; }
+
 /* ---- Galleria: foto e video delle storie ---- */
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .g-item { position: relative; aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--border); }

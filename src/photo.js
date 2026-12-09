@@ -210,7 +210,7 @@ function framing({ together, man, level, two }) {
 }
 
 /** Il blocco di regole del filtro, scritto per intero (niente regole impilate da più parti). */
-function rules({ level, together, man, family, hm, scenes = [], two = false }) {
+function rules({ level, together, man, family, hm, scenes = [], two = false, shot = '' }) {
   const body = two ? 'their bodies' : man ? 'his body' : 'her body';
   if (level === 'explicit') {
     return [
@@ -221,7 +221,7 @@ function rules({ level, together, man, family, hm, scenes = [], two = false }) {
       ...scenePose(scenes).map((p) => `- ${p}`),
       `- Structure, overriding the guide: shot type and point of view first, then the position and the sexual action${two ? ' (who does what with whom)' : ''}, then ${body} and what is exposed, then the place in one short sentence, then the light. Every sentence describes something visible: no mood words, no metaphors, no poetic adjectives.`,
       two ? '- Keep the two people clearly distinct: say for each one where they are in the frame and what they look like, so their faces and bodies do not blend.' : null,
-      `- ${framing({ together, man, level, two })}`,
+      `- ${shot || framing({ together, man, level, two })}`,
       hm?.cum ? '- Finish: describe it plainly as cum, thick white liquid, exactly where it is on the face or body.' : null,
       `- ${REAL}`,
       `- Length: ${hm ? '60-120' : '60-160'} words.`,
@@ -234,7 +234,7 @@ function rules({ level, together, man, family, hm, scenes = [], two = false }) {
       ? "- The character's description leads, together with the user's directions (pose, outfit, framing): if the user asks for something specific, show it."
       : "- The character's description leads; the user's message only adds details (pose, framing) if it asks for them.",
     two ? '- Keep the two people clearly distinct: say for each one where they are in the frame and what they look like, so their faces do not blend.' : null,
-    `- ${framing({ together, man, level, two })}`,
+    `- ${shot || framing({ together, man, level, two })}`,
     `- ${REAL} Not posing like a model unless the request asks for a posed photo.`,
     family === 'zimage' ? '- Length and order: as in the guide.' : `- Length: ${two ? '80-170' : '60-140'} words, as in the guide.`,
   ].filter(Boolean).join('\n');
@@ -248,7 +248,7 @@ export const LOOK_TAG = 'After the prompt, on a last line of its own, write [loo
  * exchanges: recentExchanges(...) (in Normale solo il messaggio dell'utente); fromText: la foto nasce da una riserva
  * testuale (la descrizione sarebbe il messaggio stesso: non si ripete).
  */
-export function photoRequest({ card, state, media, level, exchanges = [], user, family, hm, scenes = [], fromText = false, outfits = '', now = new Date() }) {
+export function photoRequest({ card, state, media, level, exchanges = [], user, family, hm, scenes = [], fromText = false, outfits = '', now = new Date(), shot = '' }) {
   const s = state.scene || {};
   const together = s.presence === 'together';
   const man = card.gender === 'uomo';
@@ -268,7 +268,7 @@ export function photoRequest({ card, state, media, level, exchanges = [], user, 
     outfitLine(outfits),
     convo ? `Conversation (most recent last; it may be in Italian):\n${convo}` : null,
     fromText ? 'What the photo should show: what the latest message asks for, in this situation.' : `What the photo should show (written by the character): ${media.description}`,
-    rules({ level, together, man, family, hm, scenes }),
+    rules({ level, together, man, family, hm, scenes, shot }),
     `Output format: ${media.width}x${media.height}.`,
     family && hasLenovo(family) ? LOOK_TAG : null,
     'Write the final prompt now.',
@@ -280,7 +280,7 @@ export function photoRequest({ card, state, media, level, exchanges = [], user, 
  * messages/idx: la conversazione fino alla risposta in corso; senza, si usa solo userText/reply.
  * variant: variante del profilo di Krea 2 (banco di prova). Restituisce anche la richiesta, per stamparla.
  */
-export async function engineerPhoto({ workflow, card, state, media, messages, idx, userText = '', reply = '', user, model, explicitModel, signal, onChunk, fromText = false, variant = null, dryRun = false, level: forced = null }) {
+export async function engineerPhoto({ workflow, card, state, media, messages, idx, userText = '', reply = '', user, model, explicitModel, signal, onChunk, fromText = false, variant = null, dryRun = false, level: forced = null, shot = '' }) {
   const family = bodyFamily(workflow.graph);
   // forced: { level, reason } deciso da chi chiama (Dreamz: il filtro della scena entro l'intensità della storia)
   const { level, reason } = forced || photoLevel({ card, state, userText, reply });
@@ -292,7 +292,8 @@ export async function engineerPhoto({ workflow, card, state, media, messages, id
   // una scena con la parola chiave in testa prende il posto di HMNSFW
   const lead = scenes.some((k) => SCENE_LORAS[k].first);
   const hm = useHm && !lead ? hmTokens([...exchanges].reverse().flatMap((e) => [e.user, e.reply]).concat(fromText ? [] : [media.description]), { together }) : null;
-  const request = photoRequest({ card, state, media, level, exchanges, user, family, hm, scenes, fromText, outfits: outfitNotes(messages, idx) });
+  // shot: inquadratura decisa da chi chiama (Dreamz), al posto di quella della chat
+  const request = photoRequest({ card, state, media, level, exchanges, user, family, hm, scenes, fromText, outfits: outfitNotes(messages, idx), shot });
   const charLora = family === 'krea2' && card.lora?.file ? card.lora : null;
   const result = { level, reason, hm, request, charLora: !!charLora, lenovo: hasLenovo(family) ? true : null, scenes, prompt: '' };
   if (dryRun) return { ...result, prompt: finishPrompt('(prompt di Gemma)', { hm, trigger: charLora?.trigger, scenes }) };
