@@ -186,6 +186,15 @@ export function suggestPrompt({ character, scenario }) {
 Reply ONLY with JSON: {"replies": ["...", "...", "..."]}`;
 }
 
+/** Uno scenario completo da un'idea in una riga dell'utente («Crea con Gemma»): stesso formato degli scenari inventati. */
+export function scenarioFromIdeaPrompt({ character, cap, idea }) {
+  return scenarioIdeasPrompt({ character, cap }).replace(/^[\s\S]*?\n\nCharacter:/, `You design roleplay scenarios for an adult, private roleplay app. Turn the USER'S IDEA below into ONE complete scenario for the character and the user. Keep everything the idea says (place, roles, relationship, situation, mood, intensity) exactly: in the idea "lei"/"la" is the character and "io"/"mio" is the user, so "la mia capa" means the character is the user's boss, not a colleague. Fill in the rest: vivid details, a clear starting situation with some tension, and room for the story to grow over 3 chapters, from the opening to the peak. If the idea is in Italian, keep its names and details.${cap === 'soft' ? ' This character never has sexual content: keep it romantic at most.' : ''}
+
+USER'S IDEA: "${String(idea).replace(/"/g, "'")}"
+
+Character:`).replace('Reply ONLY with JSON: {"scenarios": [{', 'Reply ONLY with JSON, with exactly one scenario in the list: {"scenarios": [{');
+}
+
 /** Scenari su misura per un personaggio (pulsante «Inventa scenari»). */
 export function scenarioIdeasPrompt({ character, cap }) {
   return `You design roleplay scenarios for an adult, private roleplay app. Invent 3 original, specific scenarios for the character below and the user: vivid places, a clear situation with some tension, room for the story to grow. Make them fit this character's personality and life, and different from each other (one everyday, one adventurous or unusual, one romantic or spicy).${cap === 'soft' ? ' This character never has sexual content: keep every scenario romantic at most.' : ''}
@@ -205,6 +214,6 @@ Reply ONLY with JSON: {"scenarios": [{
  "charRole": "ENGLISH, 1-2 sentences, addressed to the character as 'You are ...'",
  "userRole": "ENGLISH, 1 sentence: 'The user is ...'",
  "emoji": "one emoji",
- "chapters": [{"title": "short Italian title", "goal": "ENGLISH, one sentence to the character: what happens or is reached in this stage", "objective": "ITALIAN, max 12 words: what the USER must obtain from the character in this stage (a confession, an invitation, a kiss; never a sexual act), imperative, with {name} for the character, e.g. \"Convinci {name} a ballare con te\""}] (3 stages, from the opening to the peak of the story)
+ "chapters": [{"title": "short Italian title", "goal": "ENGLISH, one sentence to the character: what happens or is reached in this stage", "objective": "ITALIAN, max 12 words: what the USER must obtain from the character in this stage: something positive she gives, admits or agrees to (a confession, an invitation, a kiss; never a sexual act, never making her angry or sad), one simple goal, imperative, with {name} for the character, e.g. \"Convinci {name} a ballare con te\""}] (3 stages, from the opening to the peak of the story)
 }]}`;
 }

@@ -4,6 +4,7 @@ import * as llm from './llm.js';
 import * as source from './source.js';
 import { profile } from './auth.js';
 import { capOf, normalizeScenario } from './scenarios.js';
+import { scenarioFromIdeaPrompt } from './prompt.js';
 import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt, takePhotoTag, nextChapter, scenePrompt } from './prompt.js';
 import * as media from './media.js';
 import * as challenge from './challenge.js';
@@ -165,6 +166,20 @@ export async function inventScenarios(ownerId, character) {
     const n = normalizeScenario({ ...s, level: cap === 'soft' ? 'soft' : s.level, cover: { emoji: s.emoji, colors: palette() } });
     return db.addScenario(ownerId, character.id, 'suggested', n);
   });
+}
+
+/** Bozza di scenario da un'idea in una riga: non si salva, l'utente la rilegge e la corregge prima. */
+export async function draftScenario(ownerId, character, idea) {
+  const cap = capOf(character);
+  const out = await llm.withGpu(`scenario per ${character.name}`, () => llm.complete({
+    model: modelOf(ownerId),
+    format: 'json',
+    options: { temperature: 0.8 },
+    messages: [{ role: 'system', content: scenarioFromIdeaPrompt({ character, cap, idea }) }, { role: 'user', content: 'Write the scenario now.' }],
+  }));
+  const s = llm.parseJson(out)?.scenarios?.[0];
+  if (!s?.setting) throw httpError(502, 'Il modello non ha scritto uno scenario valido: riprova');
+  return normalizeScenario({ ...s, level: cap === 'soft' ? 'soft' : s.level, cover: { emoji: s.emoji, colors: palette() } });
 }
 
 // Copertine degli scenari inventati: coppie di colori scuri e accesi, a caso

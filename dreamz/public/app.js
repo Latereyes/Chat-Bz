@@ -390,7 +390,12 @@ function writeScenario(c, refresh) {
   const el = openModal(`
     <div class="inner">
       <h3>Il tuo scenario</h3>
-      <p class="sub">Scrivi la situazione come la racconteresti a un amico: ${esc(c.name)} la interpreta restando sé.</p>
+      <div class="idea">
+        <label class="field"><span>💡 La tua idea, anche in una riga</span><textarea id="idea" maxlength="600" rows="2" placeholder="Es. bloccati in ascensore con la mia capa la vigilia di Natale"></textarea></label>
+        <button type="button" class="btn primary" id="gen">✨ Crea con Gemma</button>
+        <p class="note">Gemma scrive tutto lo scenario, con i 3 capitoli e i loro obiettivi: poi lo rileggi e lo correggi qui sotto prima di salvarlo.</p>
+      </div>
+      <p class="sub">Oppure scrivi tu la situazione, come la racconteresti a un amico: ${esc(c.name)} la interpreta restando sé.</p>
       <form id="f">
         <label class="field"><span>Titolo</span><input type="text" name="title" maxlength="80" placeholder="Es. Lezione di guida" required></label>
         <label class="field"><span>Dove inizia</span><input type="text" name="place" maxlength="160" placeholder="Es. un parcheggio vuoto, di domenica mattina"></label>
@@ -399,17 +404,43 @@ function writeScenario(c, refresh) {
         <label class="field"><span>Il tuo ruolo (facoltativo)</span><input type="text" name="userRole" maxlength="800" placeholder="Es. Sei l'allievo più disastroso che abbia mai avuto"></label>
         <label class="field"><span>Tra voi</span><select name="relation">${Object.entries(RELATIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
         <div class="field"><span class="label">Intensità</span>${levelPicker(c.cap, level)}</div>
+        <div class="field" id="chaps" hidden><span class="label">Capitoli e obiettivi della sfida</span><div id="chap-list"></div></div>
         <label class="check"><input type="checkbox" name="all"> Valido per tutti i personaggi, non solo ${esc(c.name)}</label>
         <div class="foot"><button type="button" class="btn" data-close>Annulla</button><button class="btn" name="save" value="save">Salva</button><button class="btn primary" name="save" value="play">Salva e gioca</button></div>
       </form>
     </div>`);
   bindLevels(el, (l) => { level = l; });
-  el.querySelector('#f').onsubmit = async (e) => {
+  // bozza di Gemma: riempie il modulo; capitoli, categoria e copertina restano da parte
+  let draft = null;
+  const form = el.querySelector('#f');
+  el.querySelector('#gen').onclick = async (e) => {
+    const b = e.currentTarget;
+    const idea = el.querySelector('#idea').value.trim();
+    if (!idea) return el.querySelector('#idea').focus();
+    b.disabled = true;
+    b.innerHTML = '<span class="spinner"></span> Ci sto pensando…';
+    try {
+      draft = await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/draft`, { method: 'POST', body: { idea } });
+      for (const k of ['title', 'place', 'setting', 'charRole', 'userRole', 'relation']) if (form.elements[k] && draft[k]) form.elements[k].value = draft[k];
+      level = draft.level;
+      el.querySelectorAll('.levels button').forEach((x) => x.classList.toggle('on', x.dataset.l === level));
+      el.querySelector('#chap-list').innerHTML = (draft.chapters || []).map((ch, i) => `<div class="chap-row"><b>${i + 1}.</b>
+        <input type="text" data-c="${i}" data-k="title" maxlength="40" value="${esc(ch.title)}" placeholder="Titolo">
+        <input type="text" data-c="${i}" data-k="objective" maxlength="160" value="${esc(ch.objective || '')}" placeholder="🎯 Obiettivo per la sfida"></div>`).join('');
+      el.querySelector('#chaps').hidden = !draft.chapters?.length;
+      toast('Ecco la bozza: rileggila e salva');
+      form.elements.title.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) { fail(err); }
+    b.disabled = false;
+    b.textContent = '✨ Rifai con Gemma';
+  };
+  form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = Object.fromEntries(['title', 'place', 'setting', 'charRole', 'userRole', 'relation'].map((k) => [k, f.get(k)]));
+    const chapters = (draft?.chapters || []).map((ch, i) => ({ ...ch, ...Object.fromEntries([...el.querySelectorAll(`[data-c="${i}"]`)].map((x) => [x.dataset.k, x.value.trim()])) }));
     try {
-      const s = await api('/api/scenarios', { method: 'POST', body: { ...body, level, characterId: f.get('all') ? null : c.id, cover: { emoji: '✍️' } } });
+      const s = await api('/api/scenarios', { method: 'POST', body: { ...body, level, characterId: f.get('all') ? null : c.id, cover: draft?.cover || { emoji: '✍️' }, category: draft?.category, tagline: draft?.tagline, chapters } });
       if (e.submitter?.value === 'play') {
         const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level } });
         closeModal();

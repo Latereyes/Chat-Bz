@@ -49,7 +49,7 @@ const ollama = http.createServer((req, res) => {
       // giudice della sfida: «WIN» raggiunge l'obiettivo, «BOOM» è un disastro
       const said = String(j.messages.at(-1)?.content || '');
       const content = sys.includes('hidden referee') ? JSON.stringify(said.includes('WIN') ? { delta: 10, why: 'mossa perfetta', objective_met: true } : said.includes('BOOM') ? { delta: -10, why: 'pessima idea', objective_met: false } : { delta: 2, why: 'ok', objective_met: false })
-        : sys.includes('Invent 3 original')
+        : sys.includes('You design roleplay scenarios')
         ? JSON.stringify({ scenarios: [{ title: 'Festival', tagline: 'Fango e musica.', category: 'Avventura', level: 'explicit', relation: 'amici', place: 'un festival', setting: 'A summer festival.', charRole: 'You are...', userRole: 'The user is...', emoji: '🎪' }] })
         : JSON.stringify({ replies: ['*sorrido* ciao', 'Dimmi tutto', 'E adesso?'] });
       return res.end(JSON.stringify({ message: { content }, done: true }));
@@ -291,6 +291,16 @@ test('scenari tuoi e su misura, suggerimenti', async () => {
   const sug = await call(`/api/stories/${story.id}/suggest`, { method: 'POST' });
   assert.equal(sug.data.replies.length, 3);
   assert.equal((await call(`/api/scenarios/${mine.data.id}`, { method: 'DELETE' })).status, 200);
+  // da un'idea in una riga: bozza completa, non salvata
+  const draft = await call('/api/characters/char-giulia-0001/scenarios/draft', { method: 'POST', body: { idea: 'bloccati in ascensore a Natale' } });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.data.title, 'Festival');
+  assert.match(seen.at(-1).messages[0].content, /USER'S IDEA: "bloccati in ascensore a Natale"/);
+  assert.match(seen.at(-1).messages[0].content, /exactly one scenario/);
+  assert.ok(!(await call('/api/characters/char-giulia-0001')).data.scenarios.some((s) => s.title === 'Festival'));
+  assert.equal((await call('/api/characters/char-giulia-0001/scenarios/draft', { method: 'POST', body: { idea: '' } })).status, 400);
+  const saved = await call('/api/scenarios', { method: 'POST', body: { ...draft.data, characterId: 'char-giulia-0001', chapters: [{ title: 'Uno', goal: 'Meet.', objective: 'Fai ridere {name}' }] } });
+  assert.equal(saved.data.chapters[0], 'Uno');
 });
 
 test('senza ComfyUI: foto e video non disponibili e nessuna chiamata alla GPU', async () => {

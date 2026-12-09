@@ -108,6 +108,14 @@ app.post('/api/characters/:id/scenarios/invent', wrap(async (req, res) => {
   res.json(made.map((s) => publicScenario(s, c, covers)));
 }));
 
+/** «Crea con Gemma»: uno scenario completo da un'idea in una riga, da rileggere prima di salvarlo. */
+app.post('/api/characters/:id/scenarios/draft', wrap(async (req, res) => {
+  const c = ownCharacter(req);
+  const idea = String(req.body?.idea || '').trim().slice(0, 600);
+  if (idea.length < 4) throw httpError(400, 'Scrivi la tua idea, anche in una riga');
+  res.json(await stories.draftScenario(req.user.id, c, idea));
+}));
+
 /** Scenario del personaggio (del catalogo o tuo), per le copertine. */
 function scenarioOf(req, c, id) {
   const s = getBuiltin(id) || db.getScenario(id);
@@ -145,7 +153,9 @@ app.post('/api/scenarios', wrap(async (req, res) => {
   const c = characterId ? ownCharacter(req, characterId) : null;
   if (!String(data.setting || '').trim()) throw httpError(400, 'Scrivi almeno la situazione di partenza');
   const s = db.addScenario(req.user.id, c?.id, 'custom', data);
-  res.json(publicScenario(s, c));
+  // copertina subito, se ComfyUI c'è (come per gli scenari inventati)
+  if (c && (await media.status()).photo) await media.requestCover(req.user.id, c, s).catch(() => {});
+  res.json(publicScenario(s, c, c ? media.coversOf(req.user.id, c.id) : undefined));
 }));
 
 app.delete('/api/scenarios/:id', wrap(async (req, res) => {
