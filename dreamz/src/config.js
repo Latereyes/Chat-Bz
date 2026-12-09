@@ -26,9 +26,10 @@ export default {
     hidden: ['qwen3.8-coder'],
   },
 
-  // Foto e video: per ora Dreamz non usa la GPU per i contenuti. I pulsanti ci sono ma sono spenti;
-  // quando si accenderà, il punto d'ingresso è src/media.js.
-  media: { enabled: false },
+  // Foto e video della storia su ComfyUI (src/media.js), con le stesse regole delle foto di ChatBz.
+  // DREAMZ_MEDIA=0 li spegne (i pulsanti restano, disattivati).
+  media: { enabled: env.DREAMZ_MEDIA !== '0' },
+  comfy: { url: (env.COMFY_URL || 'http://127.0.0.1:8188').replace(/\/$/, '') },
 
   // Caratteri di cronologia mandati al modello (circa 4 caratteri per token: ~10k token con 16k di contesto)
   historyChars: Number(env.DREAMZ_HISTORY_CHARS || 40000),
@@ -41,6 +42,7 @@ export default {
     data,
     db: path.join(data, 'dreamz.sqlite'),
     sessions: path.join(data, 'sessions.json'),
+    media: path.join(data, 'media'),            // foto e video delle storie: data/dreamz/media/<utente>/
     public: path.join(root, 'public'),
     vendor: [path.join(repo, 'node_modules', 'marked', 'lib'), path.join(repo, 'node_modules', 'dompurify', 'dist')],
   },

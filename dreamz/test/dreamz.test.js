@@ -67,6 +67,7 @@ before(async () => {
   process.env.DREAMZ_DATA_DIR = path.join(tmp, 'dreamz');
   process.env.OLLAMA_URL = `http://127.0.0.1:${ollama.address().port}`;
   process.env.GPU_ARBITER = '0';
+  process.env.COMFY_URL = 'http://127.0.0.1:9';   // nessun ComfyUI: i test non toccano mai la GPU vera
   const { app } = await import('../server.js');
   server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -199,14 +200,35 @@ test('scenari tuoi e su misura, suggerimenti', async () => {
   assert.equal((await call(`/api/scenarios/${mine.data.id}`, { method: 'DELETE' })).status, 200);
 });
 
-test('foto e video spenti: nessuna chiamata alla GPU per i contenuti', async () => {
+test('senza ComfyUI: foto e video non disponibili e nessuna chiamata alla GPU', async () => {
   const story = (await call('/api/stories')).data[0];
   const photo = await call(`/api/stories/${story.id}/photo`, { method: 'POST' });
   assert.equal(photo.status, 503);
   assert.equal(photo.data.code, 'media_disabled');
-  assert.equal((await call('/api/meta')).data.media.photo, false);
+  assert.match(photo.data.error, /ComfyUI/);
+  const meta = (await call('/api/meta')).data.media;
+  assert.equal(meta.photo, false);
+  assert.equal(meta.video, false);
+  assert.deepEqual((await call(`/api/stories/${story.id}`)).data.media, []);
   const models = (await call('/api/models')).data.models.map((m) => m.name);
   assert.deepEqual(models, ['gemma4-12b-uncensored:latest']);   // Qwen Coder nascosto
+  assert.equal((await call('/media/u1/..%2F..%2Fchatbz%2Fchatbz.sqlite')).status, 404);
+});
+
+test('filtro delle foto: segue la scena, mai oltre l’intensità della storia', async () => {
+  const { levelOf } = await import('../src/media.js');
+  const card = { name: 'Giulia', gender: 'donna', intimacy: 'aperta' };
+  const story = (level) => ({ level, scenario: { place: 'un bar' } });
+  const naked = { userText: 'mandami una foto nuda', reply: '' };
+  assert.equal(levelOf(story('soft'), card, naked).level, 'neutral');
+  assert.match(levelOf(story('soft'), card, naked).reason, /intensità della storia/);
+  assert.equal(levelOf(story('hot'), card, naked).level, 'sensual');
+  assert.equal(levelOf(story('hot'), card, { userText: 'ciao' }).level, 'sensual');   // scena di flirt
+  assert.equal(levelOf(story('explicit'), card, naked).level, 'explicit');
+  assert.equal(levelOf(story('explicit'), card, { userText: 'ciao' }).level, 'sensual');
+  assert.equal(levelOf(story('hot'), card, { wanted: 'explicit' }).level, 'sensual');
+  assert.equal(levelOf(story('explicit'), card, { wanted: 'neutral' }).level, 'neutral');
+  assert.equal(levelOf(story('explicit'), card, { userText: 'ciao', floor: 'explicit' }).level, 'explicit');
 });
 
 test('il database di ChatBz resta com\'era', () => {

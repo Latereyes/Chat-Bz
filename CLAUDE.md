@@ -48,7 +48,7 @@ Sul branch `claude/admiring-goldberg-rgvept` (non ancora in `main`): leggi **`pi
 Il lavoro di adesso è in `piano/prossimi-passi.md`: segui quella lista, spunta le caselle e compila la tabella delle scelte. Il contesto è in `piano/piano-immagini.md`. Per i giri di prova c'è la skill `taratura-foto`. Nello Studio i menu «Filtro» e «LoRA Krea» permettono di provare una variante su una singola foto.
 
 ## Dreamz (app alternativa a scenari)
-`dreamz/`: stessi personaggi e utenti di ChatBz letti in **sola lettura**, ma a scenari (galleria → scenario → storia), senza social. `npm run dreamz`, porta 3200, dati in `data/dreamz/`. **Per ora niente foto né video**: l'aggancio spento è `dreamz/src/media.js`. Leggi `dreamz/README.md`.
+`dreamz/`: stessi personaggi e utenti di ChatBz letti in **sola lettura**, ma a scenari (galleria → scenario → storia), senza social. `npm run dreamz`, porta 3200, dati in `data/dreamz/`. Foto e video in `dreamz/src/media.js`, con le regole di `src/photo.js` e `src/minimax.js` (filtro mai oltre l'intensità della storia); mai importare `jobs.js`/`store.js` da Dreamz. Leggi `dreamz/README.md`.
 
 ## Git
 - Lavora su un branch, non su `main`. Il lavoro sulle foto (PR Latereyes/Chat-Bz#14) è già in `main`: la taratura continua con piccoli branch nuovi partendo da `main`.

@@ -4,6 +4,7 @@ const view = $('#view');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LEVELS = { soft: 'Romantica', hot: 'Sensuale', explicit: 'Esplicita' };
 const ORDER = ['soft', 'hot', 'explicit'];
+const PHOTO_LV = { neutral: 'Normale', sensual: 'Sensuale', explicit: 'Esplicita' };
 const RELATIONS = { sconosciuti: 'Sconosciuti', conoscenti: 'Conoscenti', amici: 'Amici', coppia: 'Coppia' };
 let me = null;
 let meta = null;
@@ -335,9 +336,10 @@ let current = null;   // { story, stop }
 
 async function storyPage(id) {
   setTab('story');
-  const story = await api(`/api/stories/${encodeURIComponent(id)}`);
+  const [story, mediaInfo] = await Promise.all([api(`/api/stories/${encodeURIComponent(id)}`), api('/api/meta').then((m) => m.media).catch(() => meta?.media || {})]);
   const c = story.character || { name: 'Personaggio eliminato' };
-  const mediaOff = meta?.media?.reason || 'Foto e video sono spenti per ora.';
+  const sid = encodeURIComponent(id);
+  story.media = story.media || [];
   current = { story, stop: null };
   view.innerHTML = `
     <div class="story">
@@ -354,8 +356,8 @@ async function storyPage(id) {
           <div class="quick">
             <button id="cont" title="Il personaggio va avanti senza aspettarti">▶ Continua</button>
             <button id="sug" title="Tre idee per la tua prossima mossa">💡 Suggerisci</button>
-            <button disabled title="${esc(mediaOff)}">📷 Foto<span class="soon">presto</span></button>
-            <button disabled title="${esc(mediaOff)}">🎬 Video<span class="soon">presto</span></button>
+            <button id="photo" ${mediaInfo.photo ? 'title="Una foto di questo momento"' : `disabled title="${esc(mediaInfo.reason || 'Foto non disponibili')}"`}>📷 Foto</button>
+            <button id="video" ${mediaInfo.video ? 'title="Un video di questo momento"' : `disabled title="${esc(mediaInfo.reason || 'Video non disponibili')}"`}>🎬 Video</button>
           </div>
           <div class="send-row">
             <textarea id="input" rows="1" placeholder="Scrivi… (*azioni* tra asterischi)" title="*tra asterischi* le azioni, ((tra doppie parentesi)) le indicazioni fuori storia"></textarea>
@@ -371,6 +373,121 @@ async function storyPage(id) {
   const banner = `<div class="banner"><div class="cover" style="${coverStyle(story.scenario)}">${esc(story.scenario.cover?.emoji || '✨')}</div>
     <div class="inner"><div class="title">${esc(story.scenario.title)}</div><div class="tl">${esc(story.scenario.tagline)}${story.scenario.place ? ` · 📍 ${esc(story.scenario.place)}` : ''}</div></div></div>`;
 
+  // ---- Foto e video: schede sotto il messaggio del personaggio, aggiornate finché sono in corso ----
+  const pending = (x) => ['engineering', 'queued', 'running'].includes(x.status);
+  const sig = (x) => [x.status, x.progress?.value, x.wait, x.phase, x.url].join('|');
+  function mediaCard(x) {
+    const vid = x.type === 'video';
+    const done = !pending(x);
+    let inner;
+    if (x.status === 'done' && x.url) inner = vid ? `<video src="${esc(x.url)}" playsinline loop muted autoplay preload="metadata"></video><span class="play">▶</span>` : `<img src="${esc(x.url)}" alt="" loading="lazy">`;
+    else if (done) inner = `<div class="mstate err">${x.status === 'cancelled' ? 'Annullato' : `⚠ ${esc(x.error || 'Non riuscito')}`}</div>`;
+    else {
+      const pct = x.progress?.max ? Math.round((100 * x.progress.value) / x.progress.max) : null;
+      const label = x.status === 'engineering' ? (vid ? 'Immagino il video…' : 'Immagino la foto…')
+        : x.status === 'queued' ? (x.wait || 'In fila per la GPU…') : pct != null ? `${vid ? 'Video' : 'Foto'} al ${pct}%` : (x.phase || 'Preparo…');
+      inner = `<div class="mstate"><span class="spinner"></span><span>${esc(label)}</span>${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+    }
+    return `<figure class="mcard ${esc(x.status)}${vid ? ' vid' : ''}" data-media="${esc(x.id)}" data-sig="${esc(sig(x))}" style="aspect-ratio:${x.width || 3} / ${x.height || 4}">${inner}
+      <figcaption><span>${vid ? `🎬 ${x.seconds || ''}s` : '📷'}${x.level ? ` · ${PHOTO_LV[x.level]}` : ''}</span><span class="mtools">
+        ${x.status === 'done' && !vid && mediaInfo.video ? '<button data-mact="animate" title="Fanne un video">🎬</button>' : ''}
+        <button data-mact="info" title="Dettagli">ⓘ</button>
+        <button data-mact="del" title="${done ? 'Elimina' : 'Ferma'}">${done ? '🗑' : '■'}</button></span></figcaption></figure>`;
+  }
+  function mediaHtml(mid) {
+    const l = current.story.media.filter((x) => x.messageId === mid);
+    return l.length ? `<div class="media">${l.map(mediaCard).join('')}</div>` : '';
+  }
+  /** Aggiorna solo le schede cambiate (un video già partito non ricomincia). */
+  function refreshMedia() {
+    let added = false;
+    for (const slot of list.querySelectorAll('.media-slot')) {
+      const l = current.story.media.filter((x) => x.messageId === slot.dataset.for);
+      const cards = slot.querySelectorAll('.mcard');
+      if (cards.length !== l.length || l.some((x, i) => cards[i]?.dataset.media !== x.id)) { added ||= l.length > cards.length; slot.innerHTML = mediaHtml(slot.dataset.for); continue; }
+      l.forEach((x, i) => { if (cards[i].dataset.sig !== sig(x)) cards[i].outerHTML = mediaCard(x); });
+    }
+    if (added) scrollDown();
+  }
+  let pollT = null;
+  function pollMedia() {
+    clearTimeout(pollT);
+    if (!current.story.media.some(pending)) return;
+    pollT = setTimeout(async () => {
+      if (current?.story !== story || !document.body.contains(list)) return;   // pagina cambiata
+      try { current.story.media = await api(`/api/stories/${sid}/media`); refreshMedia(); } catch {}
+      pollMedia();
+    }, 1500);
+  }
+  const addMedia = (items) => { current.story.media.push(...items); refreshMedia(); pollMedia(); };
+
+  const ALLOWED = { soft: ['neutral'], hot: ['neutral', 'sensual'], explicit: ['neutral', 'sensual', 'explicit'] };
+  function photoDialog() {
+    let level = '';
+    const allowed = ALLOWED[current.story.level] || ['neutral'];
+    const el = openModal(`<div class="inner"><h3>📷 Una foto di ${esc(c.name)}</h3>
+      <p class="sub">Il momento della storia, come lo vedi adesso. Se vuoi, scrivi cosa vuoi vedere (anche in italiano).</p>
+      <textarea id="hint" maxlength="600" rows="3" placeholder="Es. un selfie allo specchio, sorride, primo piano (facoltativo)"></textarea>
+      <div class="field-label">Filtro</div>
+      <div class="chips" id="plv"><button class="chip on" data-v="">✨ Automatico</button>${allowed.map((l) => `<button class="chip" data-v="${l}">${PHOTO_LV[l]}</button>`).join('')}</div>
+      <p class="note">Automatico: lo decide la scena, mai oltre l'intensità della storia (${LEVELS[current.story.level]}).</p>
+      <div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">📷 Scatta</button></div></div>`);
+    el.querySelector('#plv').onclick = (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      level = b.dataset.v;
+      el.querySelectorAll('#plv .chip').forEach((x) => x.classList.toggle('on', x === b));
+    };
+    el.querySelector('#ok').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { addMedia([await api(`/api/stories/${sid}/photo`, { method: 'POST', body: { hint: el.querySelector('#hint').value, level } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
+    };
+  }
+  function videoDialog(sourceId) {
+    let seconds = 5;
+    const src = sourceId ? current.story.media.find((x) => x.id === sourceId) : current.story.media.findLast((x) => x.type === 'image' && x.status === 'done');
+    const el = openModal(`<div class="inner"><h3>🎬 Un video di ${esc(c.name)}</h3>
+      ${src ? `<div class="vsrc"><img src="${esc(src.url)}" alt=""><span>Parte da questa foto${sourceId ? '' : ' (l\'ultima della storia)'}.</span></div>`
+        : '<p class="sub">Non c\'è ancora una foto: prima ne scatto una della scena, poi la animo.</p>'}
+      <textarea id="hint" maxlength="600" rows="3" placeholder="Cosa succede? Es. si gira verso di te e ride (facoltativo)"></textarea>
+      <div class="field-label">Durata</div>
+      <div class="chips" id="dur"><button class="chip on" data-s="5">5 secondi</button><button class="chip" data-s="10">10 secondi</button></div>
+      <p class="note">Un video richiede qualche minuto: puoi continuare la storia intanto.</p>
+      <div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">🎬 Crea il video</button></div></div>`);
+    el.querySelector('#dur').onclick = (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      seconds = Number(b.dataset.s);
+      el.querySelectorAll('#dur .chip').forEach((x) => x.classList.toggle('on', x === b));
+    };
+    el.querySelector('#ok').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { addMedia(await api(`/api/stories/${sid}/video`, { method: 'POST', body: { hint: el.querySelector('#hint').value, seconds, sourceId: src?.id } })); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
+    };
+  }
+  function showMedia(x) {
+    const el = openModal(`<div class="viewer">${x.type === 'video' ? `<video src="${esc(x.url)}" controls autoplay loop playsinline></video>` : `<img src="${esc(x.url)}" alt="">`}
+      <div class="viewer-bar"><a class="btn" href="${esc(x.url)}" download>⬇ Scarica</a><button class="btn" data-close>Chiudi</button></div></div>`);
+    el.classList.add('wide');
+  }
+  function mediaDetails(x) {
+    openModal(`<div class="inner"><h3>${x.type === 'video' ? '🎬 Video' : '📷 Foto'}</h3>
+      ${x.levelText ? `<p class="sub">Filtro: ${esc(x.levelText)}</p>` : ''}
+      ${x.hint ? `<div class="field-label">Cosa avevi chiesto</div><p>${esc(x.hint)}</p>` : ''}
+      <div class="field-label">Prompt</div><pre class="prompt">${esc(x.prompt || '(ancora da scrivere)')}</pre>
+      <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
+  }
+  async function mediaAction(act, x) {
+    if (act === 'animate') return videoDialog(x.id);
+    if (act === 'info') return mediaDetails(x);
+    if (act === 'del') {
+      if (!pending(x) && !confirm(x.type === 'video' ? 'Eliminare questo video?' : 'Eliminare questa foto?')) return;
+      await api(`/api/stories/${sid}/media/${x.id}`, { method: 'DELETE' });
+      current.story.media = current.story.media.filter((m) => m.id !== x.id);
+      refreshMedia();
+    }
+  }
+
   function msgHtml(m, i, last) {
     const user = m.role === 'user';
     const n = m.variants?.length || 0;
@@ -379,6 +496,7 @@ async function storyPage(id) {
       ${user ? '' : `<div class="mav">${pic(c)}</div>`}
       <div class="col">
         <div class="bubble">${md(m.content)}</div>
+        ${user ? '' : `<div class="media-slot" data-for="${esc(m.id)}">${mediaHtml(m.id)}</div>`}
         <div class="tools">
           ${n > 1 ? `<button data-act="prev" ${at <= 0 ? 'disabled' : ''}>‹</button><span>${at + 1}/${n}</span><button data-act="next" ${at >= n - 1 ? 'disabled' : ''}>›</button>` : ''}
           ${!user && last ? '<button data-act="regen" title="Un\'altra versione di questa risposta">↻ Rigenera</button>' : ''}
@@ -400,6 +518,8 @@ async function storyPage(id) {
     $('#send').classList.toggle('stop', on);
     $('#cont').disabled = on;
     $('#sug').disabled = on;
+    $('#photo').disabled = on || !mediaInfo.photo;
+    $('#video').disabled = on || !mediaInfo.video;
   };
 
   /** Fa scrivere il personaggio: il testo compare man mano in una bolla nuova (o al posto della risposta rigenerata). */
@@ -453,7 +573,7 @@ async function storyPage(id) {
       current.stop = null;
       busy(false);
       // si ricarica dal server: se si è fermato a metà, lì c'è quello che è stato salvato
-      try { current.story.messages = (await api(`/api/stories/${encodeURIComponent(id)}`)).messages; } catch {}
+      try { Object.assign(current.story, (({ messages, media }) => ({ messages, media }))(await api(`/api/stories/${sid}`))); } catch {}
       render();
     });
   }
@@ -470,6 +590,8 @@ async function storyPage(id) {
   input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); } };
   input.oninput = () => { input.style.height = ''; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; };
   $('#cont').onclick = () => run(`/api/stories/${encodeURIComponent(id)}/continue`);
+  $('#photo').onclick = photoDialog;
+  $('#video').onclick = () => videoDialog();
   $('#sug').onclick = async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -486,6 +608,14 @@ async function storyPage(id) {
   };
 
   list.onclick = async (e) => {
+    const card = e.target.closest('.mcard');
+    if (card) {
+      const x = current.story.media.find((m) => m.id === card.dataset.media);
+      const a = e.target.closest('[data-mact]');
+      if (x && a) mediaAction(a.dataset.mact, x).catch(fail);
+      else if (x?.url) showMedia(x);
+      return;
+    }
     const b = e.target.closest('[data-act]');
     if (!b) {
       const msg = e.target.closest('.msg');
@@ -514,6 +644,8 @@ async function storyPage(id) {
         if (!confirm(n > 1 ? `Togliere questo messaggio e i ${n - 1} dopo?` : 'Togliere questo messaggio?')) return;
         await api(`/api/stories/${encodeURIComponent(id)}/messages/${mid}`, { method: 'DELETE' });
         current.story.messages = current.story.messages.slice(0, i);
+        const gone = new Set(current.story.messages.map((x) => x.id));
+        current.story.media = current.story.media.filter((x) => gone.has(x.messageId));
         if (m.role === 'user' && !input.value) input.value = m.content;
         render();
       }
@@ -557,6 +689,7 @@ async function storyPage(id) {
   };
 
   render();
+  pollMedia();
   // storia appena creata: il personaggio apre la scena
   if (!story.messages.length && story.character) run(`/api/stories/${encodeURIComponent(id)}/opening`);
   else input.focus();
@@ -571,7 +704,7 @@ async function settingsPage() {
     <div class="panel"><h3>🧠 Modello di chat</h3><p>Il modello di Ollama che scrive le storie. ${status.ollama ? '' : '<b style="color:var(--err)">Ollama non risponde.</b>'}</p>
       <select id="model">${(models.length ? models : [{ name: model, label: model }]).map((m) => `<option value="${esc(m.name)}" ${m.name === model ? 'selected' : ''}>${esc(m.label)}${m.name === def ? ' (predefinito)' : ''}</option>`).join('')}</select></div>
     <div class="panel"><h3>🙂 Come ti chiamano</h3><p>${p.name ? `Nome: <b>${esc(p.name)}</b>` : 'Nessun nome nel profilo.'}${p.gender ? ` · ${esc(p.gender)}` : ''}</p><p>Il profilo si cambia in ChatBz (http://localhost:3100), e vale anche qui.</p></div>
-    <div class="panel"><h3>📷 Foto e video</h3><p>${esc(status.media.reason || 'Attivi')}</p></div>
+    <div class="panel"><h3>📷 Foto e video</h3><p>${status.media.photo ? `Attivi su ComfyUI: foto${status.media.video ? ' e video' : ' (i video no: manca il workflow)'}, con le stesse regole delle foto di ChatBz. Il filtro non supera mai l'intensità della storia.` : esc(status.media.reason)}</p></div>
     <button class="btn danger" id="logout">Esci</button>`;
   $('#model').onchange = async (e) => { try { await api('/api/settings', { method: 'PUT', body: { model: e.target.value } }); toast('Modello cambiato'); } catch (err) { fail(err); } };
   $('#logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); me = null; showLogin(); };

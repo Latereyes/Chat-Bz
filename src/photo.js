@@ -280,9 +280,10 @@ export function photoRequest({ card, state, media, level, exchanges = [], user, 
  * messages/idx: la conversazione fino alla risposta in corso; senza, si usa solo userText/reply.
  * variant: variante del profilo di Krea 2 (banco di prova). Restituisce anche la richiesta, per stamparla.
  */
-export async function engineerPhoto({ workflow, card, state, media, messages, idx, userText = '', reply = '', user, model, explicitModel, signal, onChunk, fromText = false, variant = null, dryRun = false }) {
+export async function engineerPhoto({ workflow, card, state, media, messages, idx, userText = '', reply = '', user, model, explicitModel, signal, onChunk, fromText = false, variant = null, dryRun = false, level: forced = null }) {
   const family = bodyFamily(workflow.graph);
-  const { level, reason } = photoLevel({ card, state, userText, reply });
+  // forced: { level, reason } deciso da chi chiama (Dreamz: il filtro della scena entro l'intensità della storia)
+  const { level, reason } = forced || photoLevel({ card, state, userText, reply });
   const exchanges = messages ? recentExchanges(messages, idx, EXCHANGES[level]) : [{ user: userText, reply }].filter((e) => e.user || e.reply);
   const together = state.scene?.presence === 'together';
   const useHm = level === 'explicit' && family === 'krea2' && 'hmnsfw' in profileFor('explicit', variant).loras;

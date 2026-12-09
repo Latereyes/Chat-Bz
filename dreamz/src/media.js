@@ -1,32 +1,328 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import config from './config.js';
+import * as db from './db.js';
+import * as source from './source.js';
+import * as llm from './llm.js';
+import { profile } from './auth.js';
+import { modelOf } from './stories.js';
+import * as comfy from '../../src/comfy.js';
+import * as ollama from '../../src/ollama.js';
+import chatbzConfig from '../../src/config.js';
+import { normalizeCard } from '../../src/characters.js';
+import { workflows, getWorkflow, buildGraph, dimensions, dimensionsForRatio, frameCount, randomSeed, checkAvailability } from '../../src/workflows.js';
+import { engineerPhoto, photoLevel, applyPhotoStack, applySingleFace, faceDenoise, LEVEL_LABEL } from '../../src/photo.js';
+import { bodyLoras, withDerived, installedLoras, bodyFamily, lenovoLora, comfyLoras } from '../../src/body.js';
+import { promptEngineerSystem, characterMediaRequest, cleanPrompt } from '../../src/prompts.js';
+import { applyVideoStack, isMinimax, videoNeeds, videoRules, leadPrompt } from '../../src/minimax.js';
 
 /**
- * Foto e video di Dreamz: per ora SPENTI. Dreamz non usa la GPU per creare contenuti (scelta di Andrea,
- * 2026-12-08). Qui c'è solo l'aggancio: l'interfaccia mostra i pulsanti «Foto» e «Video» disattivati e le
- * rotte rispondono 503 con il perché.
+ * Foto e video delle storie, sulla GPU del PC (ComfyUI). Le regole sono quelle di ChatBz, da src/photo.js
+ * (filtro, richiesta al prompt engineer, LoRA del personaggio e del corpo, ritocco del volto) e src/minimax.js
+ * per i video: qui ci sono solo l'aggancio alla storia, la coda e il salvataggio in data/dreamz/media.
+ * Dreamz non importa jobs.js né store.js di ChatBz: aprirebbero il suo database in scrittura.
  *
- * Per accenderli: mettere config.media.enabled a true e scrivere qui requestPhoto/requestVideo, passando per
- * src/photo.js di ChatBz (unico punto per le foto dei personaggi) e per l'arbitro della GPU.
+ * Il filtro segue la scena (parole del messaggio e della risposta), ma non supera l'intensità della storia:
+ * Soft → Normale, Piccante → al massimo Sensuale, Esplicito → fino a Esplicito.
  */
-export const REASON = 'Foto e video sono spenti per ora: Dreamz non usa la GPU per creare contenuti.';
+const CEIL = { soft: 'neutral', hot: 'sensual', explicit: 'explicit' };
+const SCENE = { soft: 'none', hot: 'flirt', explicit: 'flirt' };
+const RANK = { neutral: 0, sensual: 1, explicit: 2 };
+const STORY_LEVEL = { soft: 'Soft', hot: 'Piccante', explicit: 'Esplicito' };
+const INSTANT = { krea: 'krea2-real', zimage: 'zimage-turbo' };
 
-export function status() {
-  return { photo: config.media.enabled, video: config.media.enabled, reason: config.media.enabled ? '' : REASON };
+const httpError = (status, message, code) => Object.assign(new Error(message), { status, code });
+const jobs = new Map();   // mediaId -> { ctrl, progress, done (promise) }
+
+// ---- Stato: ComfyUI acceso e workflow installati (ricontrollati al massimo ogni 30 s) ----
+let checked = { at: 0, comfy: false };
+async function refresh(force = false) {
+  if (!config.media.enabled) return checked;
+  if (!force && Date.now() - checked.at < 30000) return checked;
+  const up = await comfy.isUp().catch(() => false);
+  if (up) await checkAvailability(comfy.listModels).catch((e) => console.warn(`[dreamz media] workflow: ${e.message}`));
+  checked = { at: Date.now(), comfy: up };
+  return checked;
 }
 
-const disabled = () => Object.assign(new Error(REASON), { status: 503, code: 'media_disabled' });
-
-/** Foto del personaggio nella scena della storia (non ancora disponibile). */
-export async function requestPhoto(/* { story, character, hint } */) {
-  throw disabled();
+export async function status() {
+  if (!config.media.enabled) return { photo: false, video: false, reason: 'Foto e video sono spenti (DREAMZ_MEDIA=0).' };
+  const { comfy: up } = await refresh();
+  const photo = up && !!getWorkflow(INSTANT.krea, 'image');
+  const video = up && !!getWorkflow(null, 'video', 'img2video');
+  return { photo, video, reason: !up ? 'ComfyUI non risponde: foto e video tornano quando è acceso.' : !photo ? 'Nessun workflow per le foto installato su ComfyUI.' : '' };
 }
 
-/** Video dall'ultima foto della storia (non ancora disponibile). */
-export async function requestVideo(/* { story, character, hint } */) {
-  throw disabled();
+// ---- Il personaggio e la scena, nel formato che vogliono photo.js e prompts.js di ChatBz ----
+function cardOf(story) {
+  const raw = source.rawCard(story.characterId);
+  if (!raw) throw httpError(410, 'Il personaggio di questa storia non c\'è più in ChatBz');
+  // il tetto lo decide già l'intensità della storia (scenarios.js lo limita con l'intimità del personaggio)
+  return { ...normalizeCard(raw), intimacy: 'aperta' };
 }
 
-/** Copertina generata per uno scenario (non ancora disponibile: si usa il gradiente con l'emoji). */
-export async function scenarioCover(/* scenario */) {
-  throw disabled();
+// il luogo non va nella scena: la storia si sposta (prova sul PC 2026-12-09: la storia era in ufficio e la foto usciva
+// nel wine bar dello scenario); il punto di partenza va nella descrizione, e vince la conversazione
+const stateOf = (story) => ({
+  scene: { presence: 'together', place: '', activity: '', outfit: '', intimacy: SCENE[story.level] || 'none' },
+  rel: { trust: 80, affection: 80, attraction: 80, familiarity: 80, tension: 0 },
+});
+
+/** Filtro della scena entro l'intensità della storia; scelto a mano (wanted) se l'utente l'ha indicato. */
+export function levelOf(story, card, { userText, reply, wanted, floor }) {
+  const max = CEIL[story.level] || 'neutral';
+  let lv = RANK[wanted] !== undefined ? { level: wanted, reason: 'scelto da te' } : photoLevel({ card, state: stateOf(story), userText, reply });
+  if (floor && RANK[floor] > RANK[lv.level]) lv = { level: floor, reason: 'come la foto di partenza' };
+  if (RANK[lv.level] > RANK[max]) lv = { level: max, reason: `intensità della storia: ${STORY_LEVEL[story.level]} (sarebbe ${LEVEL_LABEL[lv.level].toLowerCase()}, ${lv.reason})` };
+  return lv;
+}
+
+/** Il punto della storia: messaggi, indice del messaggio a cui si attacca il media, ultimo messaggio tuo e risposta. */
+function moment(story, messageId) {
+  const messages = db.messages(story.id);
+  const idx = messageId ? messages.findIndex((m) => m.id === messageId) : messages.findLastIndex((m) => m.role === 'assistant');
+  if (idx < 0) throw httpError(400, 'Aspetta che il personaggio scriva qualcosa');
+  const reply = messages[idx].role === 'assistant' ? messages[idx].content : '';
+  const userText = messages.slice(0, idx + 1).findLast((m) => m.role === 'user')?.content || '';
+  return { messages, idx, message: messages[idx], reply, userText };
+}
+
+/** Il modello che in ChatBz scrive i prompt delle foto esplicite (Qwen 27B), se è installato. */
+async function explicitModel(ownerId) {
+  const name = source.chatbzModels(ownerId).explicit || chatbzConfig.ollama.roles?.explicit;
+  if (!name) return null;
+  const installed = await llm.listModels().catch(() => []);
+  return installed.some((m) => m.name === name) ? name : null;
+}
+const clip = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+// ---- Foto ----
+/**
+ * Foto del personaggio nel momento della storia. hint: cosa vuoi vedere (facoltativo, anche in italiano);
+ * level: filtro scelto a mano (neutral|sensual|explicit) o vuoto per deciderlo dalla scena.
+ * Risponde subito con il media in preparazione; il resto va avanti in coda.
+ */
+export async function requestPhoto(story, { hint = '', level, messageId } = {}) {
+  if (!(await status()).photo) throw httpError(503, (await status()).reason || 'Foto non disponibili', 'media_disabled');
+  const card = cardOf(story);
+  const { message } = moment(story, messageId);
+  const w = getWorkflow(INSTANT[card.style] || INSTANT.krea, 'image');
+  const aspect = '3:4';
+  const md = db.addMedia(story.id, message.id, {
+    type: 'image', status: 'engineering', hint: clip(hint, 600), wanted: level || null, workflow: w.id, aspect, ...dimensions(w, aspect), seed: randomSeed(), prompt: '',
+  });
+  start(md, () => photoJob(story, md));
+  return publicMedia(md);
+}
+
+async function photoJob(story, md) {
+  const job = jobs.get(md.id);
+  const card = cardOf(story);
+  const { messages, idx, userText, reply } = moment(story, md.messageId);
+  const user = profile(source.getUser(story.ownerId));
+  const w = getWorkflow(md.workflow, 'image');
+  const forced = levelOf(story, card, { userText: [userText, md.hint].join('\n'), reply, wanted: md.wanted });
+  const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', `(where the story started: ${clip([story.scenario.place, story.scenario.setting].filter(Boolean).join(' - '), 400)}; if the conversation has moved somewhere else, the conversation wins)`].filter(Boolean).join(' ');
+  const strong = forced.level === 'explicit' ? await explicitModel(story.ownerId) : null;
+  const r = await llm.withGpu(`prompt della foto (${card.name})`, () => engineerPhoto({
+    workflow: w, card, state: stateOf(story), media: { ...md, description }, messages, idx, userText: md.hint || userText, reply, user,
+    model: modelOf(story.ownerId), explicitModel: strong, signal: job.ctrl.signal, level: forced,
+  }), { onWait: (t) => { job.wait = t; } });
+  Object.assign(md, { prompt: r.prompt, level: r.level, levelReason: r.reason, charLora: !!r.charLora, lenovo: r.lenovo, status: 'queued' });
+  db.saveMedia(md);
+  await render(story, md, card);
+}
+
+// ---- Video ----
+/**
+ * Video dalla foto indicata (sourceId), o dall'ultima foto della storia; se non ce n'è, prima una foto della scena
+ * e poi il video che parte da lì. seconds: 5 o 10. Restituisce i media creati.
+ */
+export async function requestVideo(story, { hint = '', seconds = 5, sourceId } = {}) {
+  const st = await status();
+  if (!st.video) throw httpError(503, st.reason || 'Video non disponibili: manca il workflow su ComfyUI', 'media_disabled');
+  let src = sourceId ? db.getMedia(sourceId) : db.mediaOfStory(story.id).findLast((m) => m.type === 'image' && m.status === 'done');
+  if (sourceId && (!src || src.storyId !== story.id || src.type !== 'image')) throw httpError(404, 'Foto non trovata');
+  if (src && src.status === 'error') throw httpError(400, 'Quella foto non è riuscita: scegline un\'altra');
+  const out = [];
+  if (!src) {
+    out.push(await requestPhoto(story, { hint: hint ? `still first frame of a short video: ${hint}` : '' }));
+    src = db.getMedia(out[0].id);
+  }
+  const wi = getWorkflow(null, 'video', 'img2video');
+  const { seconds: secs, frames } = frameCount(wi, Number(seconds) === 10 ? 10 : 5);
+  const md = db.addMedia(story.id, src.messageId, {
+    type: 'video', status: 'engineering', hint: clip(hint, 600), workflow: wi.id, sourceId: src.id, seconds: secs, frames,
+    aspect: src.aspect, ...dimensionsForRatio(wi, (src.width || 3) / (src.height || 4)), seed: randomSeed(), prompt: '',
+  });
+  start(md, () => videoJob(story, md));
+  out.push(publicMedia(md));
+  return out;
+}
+
+async function videoJob(story, md) {
+  const job = jobs.get(md.id);
+  // la foto di partenza può essere ancora in coda: si aspetta che finisca
+  await jobs.get(md.sourceId)?.done?.catch(() => {});
+  const src = db.getMedia(md.sourceId);
+  if (!src?.file || src.status !== 'done') throw new Error('La foto di partenza non è riuscita');
+  const card = cardOf(story);
+  const { userText, reply } = moment(story, md.messageId);
+  const user = profile(source.getUser(story.ownerId));
+  const wi = getWorkflow(md.workflow, 'video', 'img2video');
+  const { level, reason } = levelOf(story, card, { userText: [userText, md.hint].join('\n'), reply, floor: src.level });
+  const woman = card.gender !== 'uomo';
+  const media = { ...md, type: 'video', description: md.hint || 'subtle natural movement, the moment comes alive' };
+  const seen = [userText, reply, media.description, src.prompt].filter(Boolean).join('\n');
+  const prompt = await llm.withGpu(`prompt del video (${card.name})`, async () => {
+    const out = await ollama.chat({
+      model: modelOf(story.ownerId), signal: job.ctrl.signal, think: false,
+      options: { temperature: level === 'explicit' ? 0.5 : 0.7 },
+      messages: [
+        { role: 'system', content: promptEngineerSystem(wi) },
+        { role: 'user', content: [characterMediaRequest({ card, state: stateOf(story), media, width: md.width, height: md.height, seconds: md.seconds, sourceDescription: src.prompt, userText: md.hint || userText, reply, user, level }),
+          videoRules(level, videoNeeds(seen, { level, woman }))].join('\n') },
+      ],
+    });
+    return cleanPrompt(out.content || '') || media.description;
+  }, { onWait: (t) => { job.wait = t; } });
+  const needs = videoNeeds(`${seen}\n${prompt}`, { level, woman });
+  Object.assign(md, { prompt: leadPrompt(prompt, needs), level, levelReason: reason, videoNeeds: needs, sourceFile: src.file, status: 'queued' });
+  db.saveMedia(md);
+  await render(story, md, card);
+}
+
+// ---- Coda e generazione su ComfyUI ----
+function start(md, fn) {
+  const job = { ctrl: new AbortController(), progress: null, wait: '' };
+  jobs.set(md.id, job);
+  job.done = fn().then(() => {
+    md.status = 'done';
+  }).catch((e) => {
+    md.status = job.ctrl.signal.aborted ? 'cancelled' : 'error';
+    md.error = md.status === 'error' ? String(e.message || e).slice(0, 400) : null;
+    if (md.status === 'error') console.error(`[dreamz media ${md.id}]`, e.message);
+    throw e;
+  }).finally(() => {
+    md.finishedAt = Date.now();
+    db.saveMedia(md);
+    jobs.delete(md.id);
+  });
+  job.done.catch(() => {});
+}
+
+const mediaPath = (file) => path.join(config.paths.media, file);
+const faceTools = () => workflows().some((w) => w.available !== false && (w.requires || []).some((r) => r.file === 'bbox/face_yolov8m.pt'));
+
+async function render(story, md, card) {
+  const job = jobs.get(md.id);
+  await llm.withGpu(md.type === 'video' ? 'video' : 'foto', async () => {
+    if (job.ctrl.signal.aborted) throw new Error('Annullato');
+    md.status = 'running';
+    md.startedAt = Date.now();
+    db.saveMedia(md);
+    await refresh(true);
+    const w = getWorkflow(md.workflow, md.type, md.type === 'video' ? 'img2video' : 'text2img');
+    if (!w) throw new Error('Workflow non disponibile su ComfyUI');
+    const image = md.sourceFile ? await comfy.uploadImage(await fs.readFile(mediaPath(md.sourceFile)), `dreamz_${path.basename(md.sourceFile)}`) : undefined;
+    const run = async (faces) => {
+      const graph = buildGraph(w, { prompt: md.prompt, seed: md.seed, width: md.width, height: md.height, frames: md.frames, image });
+      const family = md.type === 'image' ? bodyFamily(graph) : null;
+      if (family) {
+        const files = await comfyLoras();
+        const res = applyPhotoStack(graph, {
+          level: md.level || 'neutral', lenovo: md.lenovo ?? null, lenovoFile: md.lenovo ? await lenovoLora(family) : null,
+          bodyLoras: await installedLoras(withDerived(bodyLoras(card, family)), family),
+          charLoras: md.charLora && card.lora ? [card.lora] : [], prompt: md.prompt, files, stack: true, sampler: true,
+        });
+        // ritocco del volto con la LoRA del personaggio, come in ChatBz (somiglianza anche da lontano)
+        if (faces && family === 'krea2' && md.charLora && card.lora?.file && faceTools()
+          && (md.facesFixed = applySingleFace(graph, card, { files, seed: md.seed, prompt: md.prompt, level: md.level }))) {
+          res.loras.push({ key: 'face', label: 'volto ritoccato', strength: faceDenoise(md.level) });
+        }
+        md.stack = res.loras;
+        if (res.missing.length) console.warn(`[dreamz foto] LoRA non installate su ComfyUI, salto: ${res.missing.join(', ')}`);
+      }
+      if (md.type === 'video' && isMinimax(graph)) {
+        const res = applyVideoStack(graph, { level: md.level || 'neutral', needs: md.videoNeeds || {}, files: await comfyLoras() });
+        md.stack = res.loras;
+      }
+      return comfy.run(graph, {
+        signal: job.ctrl.signal,
+        onEvent: (e) => {
+          if (e.type === 'progress') job.progress = { value: e.value, max: e.max };
+          else if (e.type === 'node') job.phase = e.title;
+        },
+      });
+    };
+    let result;
+    try {
+      result = await run(true);
+    } catch (e) {
+      // ritocco del volto rifiutato da ComfyUI: si rifà la foto senza, come in ChatBz
+      if (!md.facesFixed || job.ctrl.signal.aborted) throw e;
+      console.warn(`[dreamz foto] ritocco del volto non riuscito, rifaccio senza: ${e.message}`);
+      md.facesFixed = 0;
+      result = await run(false);
+    }
+    const out = result.files.find((f) => /\.(mp4|webm|mov|gif)$/i.test(f.filename)) || result.files[0];
+    if (!out) throw new Error('ComfyUI non ha restituito alcun file');
+    const buf = await comfy.fetchFile(out);
+    const name = `${story.ownerId}/${md.id}${path.extname(out.filename).toLowerCase()}`;
+    await fs.mkdir(path.dirname(mediaPath(name)), { recursive: true });
+    await fs.writeFile(mediaPath(name), buf);
+    md.file = name;
+  }, { who: 'comfy', priority: 'normal', onWait: (t) => { job.wait = t; } });
+}
+
+// ---- Per le rotte ----
+/** Quello che vede il browser: niente percorsi su disco. */
+export function publicMedia(m) {
+  const job = jobs.get(m.id);
+  return {
+    id: m.id, messageId: m.messageId, type: m.type, status: m.status, hint: m.hint || '', prompt: m.prompt || '',
+    level: m.level || null, levelText: m.level ? `${LEVEL_LABEL[m.level]}${m.levelReason ? ` · ${m.levelReason}` : ''}` : '',
+    url: m.file ? `/media/${m.file}` : null, width: m.width, height: m.height, seconds: m.seconds || null, sourceId: m.sourceId || null,
+    error: m.error || null, createdAt: m.createdAt,
+    progress: job?.progress || null, phase: job?.phase || '', wait: job?.wait || '',
+  };
+}
+
+export const listMedia = (storyId) => db.mediaOfStory(storyId).map(publicMedia);
+
+/** Ferma un media in corso, o toglie uno finito (con il suo file). */
+export async function removeMedia(story, id) {
+  const m = db.getMedia(id);
+  if (!m || m.storyId !== story.id) throw httpError(404, 'Media non trovato');
+  const job = jobs.get(m.id);
+  if (job) {
+    job.ctrl.abort();
+    await job.done.catch(() => {});
+  }
+  await removeFiles([db.getMedia(id) || m]);
+  db.deleteMedia(m.id);
+  return { ok: true };
+}
+
+/** Cancella i file (riavvolgi, storia eliminata) e ferma i lavori ancora in corso. */
+export async function removeFiles(list) {
+  for (const m of list) {
+    jobs.get(m.id)?.ctrl.abort();
+    if (m.file) await fs.rm(mediaPath(m.file), { force: true }).catch(() => {});
+  }
+}
+
+/** Percorso sicuro di un file di un utente, o null. */
+export function fileOf(ownerId, name) {
+  const base = path.resolve(config.paths.media, ownerId);
+  const file = path.resolve(base, String(name || ''));
+  return file.startsWith(base + path.sep) ? file : null;
+}
+
+/** All'avvio: i lavori rimasti a metà (Dreamz riavviato) diventano interrotti. */
+export function recoverInterrupted() {
+  for (const m of db.unfinishedMedia()) {
+    if (jobs.has(m.id)) continue;
+    db.saveMedia({ ...m, status: 'error', error: 'Interrotto (Dreamz riavviato)' });
+  }
 }

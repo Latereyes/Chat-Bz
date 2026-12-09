@@ -56,6 +56,18 @@ export function getCharacter(id) {
   return row ? fromCard(row) : null;
 }
 
+/** Scheda completa di ChatBz (aspetto, LoRA, fisico…), per le foto: si normalizza con characters.js di ChatBz. */
+export function rawCard(id) {
+  const d = open();
+  const row = d?.prepare('SELECT card FROM characters WHERE id = ?').get(String(id || ''));
+  try { return row ? JSON.parse(row.card) : null; } catch { return null; }
+}
+
+/** Modelli scelti in ChatBz per i lavori (es. { explicit: 'Qwen…' }), o {}: Dreamz usa lo stesso per i prompt espliciti. */
+export function chatbzModels(ownerId) {
+  try { return JSON.parse(open()?.prepare('SELECT models FROM social_settings WHERE owner_id = ?').get(ownerId)?.models || '{}'); } catch { return {}; }
+}
+
 /** Percorso su disco dell'avatar (dentro data/media di ChatBz), o null. */
 export function avatarPath(character) {
   if (!character?.avatar) return null;

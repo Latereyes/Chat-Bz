@@ -49,6 +49,16 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_scenarios_owner ON scenarios(owner_id, created_at);
 
+  -- Foto e video della storia, attaccati a un messaggio del personaggio (riavvolgere li toglie con lui)
+  CREATE TABLE IF NOT EXISTS story_media (
+    id           TEXT PRIMARY KEY,
+    story_id     TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    message_id   TEXT NOT NULL REFERENCES story_messages(id) ON DELETE CASCADE,
+    data         TEXT NOT NULL,           -- JSON: tipo, stato, prompt, filtro, file…
+    created_at   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_story_media ON story_media(story_id, created_at);
+
   CREATE TABLE IF NOT EXISTS settings (
     owner_id     TEXT PRIMARY KEY,
     data         TEXT NOT NULL            -- JSON: { model }
@@ -74,6 +84,13 @@ const q = {
   scenario: db.prepare('SELECT * FROM scenarios WHERE id = ?'),
   scenariosFor: db.prepare('SELECT * FROM scenarios WHERE owner_id = ? AND (character_id IS NULL OR character_id = ?) ORDER BY created_at DESC'),
   deleteScenario: db.prepare('DELETE FROM scenarios WHERE id = ?'),
+  insertMedia: db.prepare('INSERT INTO story_media (id, story_id, message_id, data, created_at) VALUES (?, ?, ?, ?, ?)'),
+  updateMedia: db.prepare('UPDATE story_media SET data = ? WHERE id = ?'),
+  media: db.prepare('SELECT * FROM story_media WHERE id = ?'),
+  mediaOfStory: db.prepare('SELECT * FROM story_media WHERE story_id = ? ORDER BY created_at'),
+  mediaFrom: db.prepare(`SELECT m.* FROM story_media m JOIN story_messages s ON s.id = m.message_id WHERE m.story_id = ? AND s.seq >= ?`),
+  deleteMedia: db.prepare('DELETE FROM story_media WHERE id = ?'),
+  unfinished: db.prepare(`SELECT * FROM story_media WHERE json_extract(data, '$.status') IN ('engineering', 'queued', 'running')`),
   getSettings: db.prepare('SELECT data FROM settings WHERE owner_id = ?'),
   setSettings: db.prepare('INSERT INTO settings (owner_id, data) VALUES (?, ?) ON CONFLICT(owner_id) DO UPDATE SET data = excluded.data'),
 };
@@ -131,6 +148,29 @@ export function rewind(storyId, id) {
   if (!r) return 0;
   return Number(q.deleteFrom.run(storyId, r.seq).changes);
 }
+
+// ---- Foto e video ----
+const media = (r) => r && ({ ...json(r.data, {}), id: r.id, storyId: r.story_id, messageId: r.message_id, createdAt: r.created_at });
+
+export function addMedia(storyId, messageId, data) {
+  const id = randomUUID();
+  q.insertMedia.run(id, storyId, messageId, JSON.stringify(data), Date.now());
+  return getMedia(id);
+}
+export const getMedia = (id) => media(q.media.get(String(id || '')));
+export const mediaOfStory = (storyId) => q.mediaOfStory.all(storyId).map(media);
+/** Salva i campi di un media (se nel frattempo è stato tolto con il suo messaggio, non fa niente). */
+export function saveMedia(m) {
+  const { id, storyId, messageId, createdAt, ...data } = m;
+  q.updateMedia.run(JSON.stringify(data), id);
+}
+export const deleteMedia = (id) => q.deleteMedia.run(id);
+/** Media dei messaggi da quello indicato in poi (per cancellarne i file quando si riavvolge). */
+export function mediaFrom(storyId, messageId) {
+  const r = q.message.get(String(messageId || ''), storyId);
+  return r ? q.mediaFrom.all(storyId, r.seq).map(media) : [];
+}
+export const unfinishedMedia = () => q.unfinished.all().map(media);
 
 // ---- Scenari creati ----
 const scenario = (r) => r && ({ ...normalizeScenario(json(r.data, {})), id: r.id, source: r.source, characterId: r.character_id, ownerId: r.owner_id });

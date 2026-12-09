@@ -12,7 +12,7 @@ import { CATALOG, LEVELS, CATEGORIES, getBuiltin, forCharacter, capOf, effective
 
 /**
  * Dreamz: i personaggi di ChatBz, ma a scenari. Scegli un personaggio, scegli (o inventa) uno scenario e
- * giochi la storia. Niente social, niente relazione continua, e per ora niente foto né video.
+ * giochi la storia. Niente social e niente relazione continua; foto e video della scena su ComfyUI (src/media.js).
  */
 export const app = express();
 app.set('trust proxy', false);
@@ -64,6 +64,14 @@ app.get('/avatars/:id', (req, res) => {
   if (!file) return res.status(404).end();
   res.setHeader('Cache-Control', 'private, max-age=86400');
   res.sendFile(file);
+});
+
+// Foto e video delle storie (data/dreamz/media/<utente>/): solo i tuoi
+app.get('/media/:owner/:file', (req, res) => {
+  const file = req.user && req.params.owner === req.user.id && media.fileOf(req.user.id, req.params.file);
+  if (!file) return res.status(404).end();
+  res.setHeader('Cache-Control', 'private, max-age=604800');
+  res.sendFile(file, (e) => { if (e && !res.headersSent) res.status(404).end(); });
 });
 
 app.get('/api/characters', wrap(async (req, res) => {
@@ -156,7 +164,7 @@ app.post('/api/stories', wrap(async (req, res) => {
 app.get('/api/stories/:id', wrap(async (req, res) => {
   const s = ownStory(req);
   const c = source.getCharacter(s.characterId);
-  res.json({ ...storySummary(s), notes: s.notes, scenario: s.scenario, character: c ? publicCharacter(c, { full: true }) : null, cap: c ? capOf(c) : 'soft', messages: db.messages(s.id) });
+  res.json({ ...storySummary(s), notes: s.notes, scenario: s.scenario, character: c ? publicCharacter(c, { full: true }) : null, cap: c ? capOf(c) : 'soft', messages: db.messages(s.id), media: media.listMedia(s.id) });
 }));
 
 app.patch('/api/stories/:id', wrap(async (req, res) => {
@@ -173,6 +181,7 @@ app.patch('/api/stories/:id', wrap(async (req, res) => {
 app.delete('/api/stories/:id', wrap(async (req, res) => {
   const s = ownStory(req);
   if (stories.isRunning(s.id)) throw httpError(409, 'Aspetta che finisca di scrivere');
+  await media.removeFiles(db.mediaOfStory(s.id));
   db.deleteStory(s.id);
   res.json({ ok: true });
 }));
@@ -237,19 +246,29 @@ app.post('/api/stories/:id/messages/:mid/variant', wrap(async (req, res) => {
 app.delete('/api/stories/:id/messages/:mid', wrap(async (req, res) => {
   const s = ownStory(req);
   if (stories.isRunning(s.id)) throw httpError(409, 'Aspetta che finisca di scrivere');
+  await media.removeFiles(db.mediaFrom(s.id, req.params.mid));
   res.json({ removed: db.rewind(s.id, req.params.mid) });
 }));
 
-// Foto e video: agganci pronti ma spenti (src/media.js)
-app.post('/api/stories/:id/photo', wrap(async (req, res) => { ownStory(req); res.json(await media.requestPhoto()); }));
-app.post('/api/stories/:id/video', wrap(async (req, res) => { ownStory(req); res.json(await media.requestVideo()); }));
+// ---- Foto e video della scena (src/media.js): rispondono subito, la generazione va avanti in coda ----
+const PHOTO_LEVELS = ['neutral', 'sensual', 'explicit'];
+app.post('/api/stories/:id/photo', wrap(async (req, res) => {
+  const { hint, level, messageId } = req.body || {};
+  res.json(await media.requestPhoto(ownStory(req), { hint: String(hint || ''), level: PHOTO_LEVELS.includes(level) ? level : null, messageId }));
+}));
+app.post('/api/stories/:id/video', wrap(async (req, res) => {
+  const { hint, seconds, sourceId } = req.body || {};
+  res.json(await media.requestVideo(ownStory(req), { hint: String(hint || ''), seconds, sourceId }));
+}));
+app.get('/api/stories/:id/media', wrap(async (req, res) => res.json(media.listMedia(ownStory(req).id))));
+app.delete('/api/stories/:id/media/:mid', wrap(async (req, res) => res.json(await media.removeMedia(ownStory(req), req.params.mid))));
 
 // ---- Stato, modelli, preferenze ----
-app.get('/api/meta', (req, res) => res.json({
-  levels: LEVELS, categories: CATEGORIES, catalogSize: CATALOG.length, media: media.status(),
-}));
+app.get('/api/meta', wrap(async (req, res) => res.json({
+  levels: LEVELS, categories: CATEGORIES, catalogSize: CATALOG.length, media: await media.status(),
+})));
 
-app.get('/api/status', wrap(async (req, res) => res.json({ ollama: await llm.isUp(), model: stories.modelOf(req.user.id), media: media.status() })));
+app.get('/api/status', wrap(async (req, res) => res.json({ ollama: await llm.isUp(), model: stories.modelOf(req.user.id), media: await media.status() })));
 
 app.get('/api/models', wrap(async (req, res) => {
   let models = [];
@@ -266,12 +285,14 @@ app.put('/api/settings', wrap(async (req, res) => {
 // Le rotte sconosciute dell'API rispondono in JSON; il resto è l'app (una pagina sola)
 app.use('/api', (req, res) => res.status(404).json({ error: 'Non trovato' }));
 
+media.recoverInterrupted();
+
 // avviato direttamente (npm run dreamz); importato dai test non si mette in ascolto
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   app.listen(config.port, config.host, () => {
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && !i.internal)?.address;
     console.log(`\n  Dreamz su http://localhost:${config.port}${lan ? `  (telefono: http://${lan}:${config.port})` : ''}`);
     console.log(`  Personaggi e utenti letti da ${config.paths.chatbzData} (sola lettura)`);
-    console.log('  Foto e video: spenti (Dreamz non usa la GPU per i contenuti)\n');
+    console.log(`  Foto e video: ${config.media.enabled ? `ComfyUI (${config.comfy.url}), salvati in ${config.paths.media}` : 'spenti (DREAMZ_MEDIA=0)'}\n`);
   });
 }

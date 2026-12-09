@@ -49,21 +49,41 @@ function label(m) {
 }
 
 /**
- * Esegue fn al proprio turno: prima in fila con le altre chiamate di Dreamz, poi con il permesso dell'agent.
- * onWait(testo) dice all'interfaccia chi sta usando la GPU.
+ * Esegue fn al proprio turno: prima in fila con le altre chiamate di Dreamz (testo, foto e video), poi con il
+ * permesso dell'agent. who: 'ollama' (testo e prompt) o 'comfy' (foto e video). onWait(testo) dice all'interfaccia
+ * chi sta usando la GPU.
+ * Senza agent il passaggio lo fa Dreamz: prima di ComfyUI scarica Ollama; prima di Ollama libera ComfyUI solo se
+ * l'ha usato Dreamz per ultimo (così non si rompe un lavoro di ChatBz).
  */
-export function withGpu(labelText, fn, { onWait } = {}) {
-  if (busy) onWait?.('Un\'altra risposta di Dreamz è in corso');
+let comfyMine = false;
+export function withGpu(labelText, fn, { onWait, who = 'ollama', priority = 'high' } = {}) {
+  if (busy) onWait?.(who === 'comfy' ? 'In fila dopo gli altri lavori di Dreamz' : 'Un’altra risposta di Dreamz è in corso');
   busy++;
   const job = tail.then(async () => {
     const lease = await agent.acquire({
-      who: 'ollama', label: `Dreamz: ${labelText}`, priority: 'high',
+      who, label: `Dreamz: ${labelText}`, priority,
       onWait: (r) => onWait?.(r.active ? `GPU occupata (${r.active.app}: ${r.active.label})` : 'In fila per la GPU'),
     });
+    if (!lease) await switchTo(who);
     try { return await fn(); } finally { await lease?.release(); }
   }).finally(() => { busy--; });
   tail = job.catch(() => {});
   return job;
+}
+
+async function switchTo(who) {
+  if (who === 'comfy') {
+    await unloadOllama().catch(() => {});
+    comfyMine = true;
+  } else if (comfyMine) {
+    comfyMine = false;
+    await fetch(`${config.comfy.url}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
+  }
+}
+
+async function unloadOllama() {
+  const { models = [] } = await api('/api/ps');
+  for (const m of models) await api('/api/generate', { model: m.name, keep_alive: 0 }, { timeout: 30000 }).catch(() => {});
 }
 
 /** Chat in streaming: onText riceve i pezzi di testo man mano. Restituisce il testo intero. */

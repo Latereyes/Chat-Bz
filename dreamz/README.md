@@ -6,8 +6,8 @@ Rispetto a ChatBz:
 
 - **Stessi personaggi**: Dreamz legge personaggi, foto profilo e utenti di ChatBz in **sola lettura** (`data/chatbz.sqlite`, `data/media`, `data/users.json`). Un personaggio creato o cambiato in ChatBz compare subito anche qui. Non scrive mai nel database di ChatBz.
 - **Niente social**, niente relazione continua, niente appuntamento: solo storie a scenari.
-- **Niente foto né video per ora**: Dreamz non usa la GPU per creare contenuti. I pulsanti «Foto» e «Video» ci sono ma sono spenti; l'aggancio è `src/media.js`.
-- Le risposte le scrive Ollama (solo testo). Se l'agent del PC è acceso, Dreamz chiede a lui il turno sulla GPU come ChatBz; senza agent chiama Ollama e basta, senza mai scaricare ComfyUI.
+- **Foto e video della scena** su ComfyUI, con le regole delle foto di ChatBz (`src/photo.js`: filtro, LoRA del personaggio e del corpo, ritocco del volto; `src/minimax.js` per i video). «📷 Foto» fa una foto del momento (puoi dire cosa vuoi vedere e scegliere il filtro), «🎬 Video» anima l'ultima foto (o ne scatta prima una) in 5 o 10 secondi; ogni foto ha anche «🎬» per animarla. Il filtro segue la scena ma **non supera mai l'intensità della storia** (Romantica → Normale, Sensuale → fino a Sensuale, Esplicita → fino a Esplicito). I file stanno in `data/dreamz/media/<utente>/`; riavvolgere o eliminare la storia li cancella.
+- Testo, foto e video passano da una sola fila (`src/llm.js`). Se l'agent del PC è acceso, Dreamz chiede a lui il turno sulla GPU come ChatBz (lui scarica Ollama o ComfyUI quando serve l'altro); senza agent Dreamz scarica Ollama prima di ComfyUI e libera ComfyUI solo se l'aveva usato lui.
 
 ## Avvio
 
@@ -38,7 +38,8 @@ Oppure doppio clic su `dreamz/start.bat`. L'interfaccia è su `http://localhost:
 | `DREAMZ_HISTORY_CHARS` | `40000` | quanta storia si manda al modello; oltre, si tengono l'apertura e i messaggi più recenti |
 | `CHATBZ_DATA_DIR` | `./data` | dove leggere personaggi e utenti di ChatBz |
 | `DREAMZ_DATA_DIR` | `./data/dreamz` | storie, scenari, sessioni di Dreamz (`dreamz.sqlite`) |
-| `OLLAMA_URL`, `AGENT_URL`, `GPU_ARBITER` | come ChatBz | |
+| `OLLAMA_URL`, `COMFY_URL`, `AGENT_URL`, `GPU_ARBITER` | come ChatBz | |
+| `DREAMZ_MEDIA` | acceso | `0` spegne foto e video |
 
 ## File
 
@@ -48,6 +49,6 @@ Oppure doppio clic su `dreamz/start.bat`. L'interfaccia è su `http://localhost:
 - `src/prompt.js`: prompt del personaggio nello scenario (in inglese), taglio della cronologia, suggerimenti, scenari su misura.
 - `src/stories.js`: un turno della storia (apertura, risposta, continua, rigenera).
 - `src/llm.js`: Ollama (solo testo) e turno sulla GPU tramite l'agent.
-- `src/media.js`: foto e video, **spenti**.
+- `src/media.js`: foto e video della storia (coda, ComfyUI, salvataggio). Non importa `jobs.js` né `store.js` di ChatBz, che aprirebbero il suo database in scrittura.
 - `src/db.js`: database di Dreamz.
 - `test/dreamz.test.js`: prova tutto con un finto Ollama e dati finti (`npm test`).
