@@ -12,7 +12,7 @@ import * as ollama from '../../src/ollama.js';
 import chatbzConfig from '../../src/config.js';
 import { normalizeCard } from '../../src/characters.js';
 import { workflows, getWorkflow, buildGraph, dimensions, dimensionsForRatio, frameCount, randomSeed, checkAvailability } from '../../src/workflows.js';
-import { engineerPhoto, photoLevel, applyPhotoStack, applySingleFace, faceDenoise, poseOf, LEVEL_LABEL } from '../../src/photo.js';
+import { engineerPhoto, photoLevel, applyPhotoStack, applySingleFace, faceDenoise, poseOf, bodyLook, LEVEL_LABEL } from '../../src/photo.js';
 import { bodyLoras, withDerived, installedLoras, bodyFamily, lenovoLora, comfyLoras } from '../../src/body.js';
 import { promptEngineerSystem, characterMediaRequest, cleanPrompt } from '../../src/prompts.js';
 import { applyVideoStack, isMinimax, videoNeeds, videoRules, leadPrompt } from '../../src/minimax.js';
@@ -60,7 +60,9 @@ function cardOf(story) {
   const raw = source.rawCard(story.characterId);
   if (!raw) throw httpError(410, 'Il personaggio di questa storia non c\'è più in ChatBz');
   // il tetto lo decide l'intensità della storia: in Dreamz lo scenario vince sull'intimità della scheda
-  return { ...normalizeCard(raw), intimacy: 'aperta' };
+  // della scheda resta solo chi è: vestiti e posto li decide lo scenario (vedi bodyLook in src/photo.js)
+  const card = normalizeCard(raw);
+  return { ...card, look: bodyLook(card.look), intimacy: 'aperta' };
 }
 
 // il luogo dello scenario non va nella scena: la storia si sposta (prova sul PC 2026-12-09: la storia era in ufficio e
@@ -72,6 +74,9 @@ const stateOf = (story) => {
     rel: { trust: 80, affection: 80, attraction: 80, familiarity: 80, tension: 0 },
   };
 };
+
+/** Costumi e ambiente dal mondo dello scenario (genere, epoca, luogo), mai i vestiti di tutti i giorni della scheda. */
+export const costumeLine = (scenario) => `Her clothes, accessories, hairstyle details and everything around her belong to the world of this story (${clip([scenario.category, scenario.title, scenario.place].filter(Boolean).join(', '), 200)}): dress her as a woman of that world would really dress (era, genre, place), concrete and specific; never everyday modern clothes unless that world has them, and never contradict what the conversation says she is wearing.`;
 
 /** Filtro della scena entro l'intensità della storia; scelto a mano (wanted) se l'utente l'ha indicato. */
 export function levelOf(story, card, { userText, reply, wanted, floor }) {
@@ -117,22 +122,25 @@ const clip = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
 // prova sul PC 2026-12-09: con la sola regola Gemma scriveva «wide» ma descriveva lo stesso mezzo busto; ora la regola
 // chiede l'inquadratura nella prima frase e il server mette comunque in testa al prompt le parole dell'inquadratura (lead)
 const ALONE = 'She is the subject of the photo. The viewer may appear only in part (a hand, an arm, a shoulder, his back or chest at the edge of the frame), and his face is never visible: cropped out, turned away or out of frame. No other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
+// da lontano chi guarda è il fotografo: niente spalle o mani in primo piano (prova sul PC 2026-12-09, sulle piste
+// da sci: con la regola «può entrare in parte» spuntava metà della sua faccia sul bordo)
+const ALONE_FAR = 'She is the subject of the photo. The viewer took it from a distance and is not in it: no hands, shoulders or anyone in the foreground. No other people near her, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
 export const SHOTS = {
   pov: { label: 'Il tuo sguardo', lead: ['first-person view, close up', 'first-person view, waist up'],
     text: `Point of view: the viewer's own eyes, close, as if right in front of her (face and shoulders, or waist up); she reacts to the viewer. ${ALONE}` },
   selfie: { label: 'Selfie', lead: ['selfie at arm\'s length', 'mirror selfie'],
     text: `Framing: she takes a selfie for the viewer, at arm's length or in a mirror. ${ALONE}` },
   candid: { label: 'Da qualche passo', lead: ['candid full-body shot from a few meters away', 'candid shot from a few meters away, knees up'],
-    text: `Framing: a candid shot taken by the viewer from a few meters away: she is caught in the moment, not posing, often not looking at the camera; full body or knees up, the surroundings clearly visible around her. ${ALONE}` },
+    text: `Framing: a candid shot taken by the viewer from a few meters away: she is caught in the moment, not posing, often not looking at the camera; full body or knees up, the surroundings clearly visible around her. ${ALONE_FAR}` },
   wide: { label: 'Da lontano', lead: ['wide shot from across the room, full body, she is small in the frame'],
-    text: `Framing: a wide shot taken by the viewer from across the place: she is full body and small in the frame (a third of its height or less), and the whole setting is clearly visible around her (the place tells the story). ${ALONE}` },
+    text: `Framing: a wide shot taken by the viewer from across the place: she is full body and small in the frame (a third of its height or less), and the whole setting is clearly visible around her (the place tells the story). ${ALONE_FAR}` },
   angle: { label: 'Angolo insolito', lead: ['low angle shot from below', 'high angle shot from above', 'shot through a doorway'],
     text: `Framing: taken by the viewer from an unusual angle (from low down, from above, through a doorway, past an object in the foreground), medium or full shot. ${ALONE}` },
 };
 // in esplicito chi guarda è il partner: qualche parte del suo corpo entra per forza nell'inquadratura (mani, busto, pene)
 const ALONE_X = "She is the only person fully in the photo: the viewer (her partner) may appear with the parts of his body that fit the shot (hands, arms, torso, legs, penis), but his face is never visible: cropped out, turned away or hidden; no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it.";
 /** Regola dell'inquadratura per il filtro della foto. */
-export const shotText = (shot, level) => (SHOTS[shot] ? (level === 'explicit' ? SHOTS[shot].text.replace(ALONE, ALONE_X) : SHOTS[shot].text) : '');
+export const shotText = (shot, level) => (SHOTS[shot] ? (level === 'explicit' ? SHOTS[shot].text.replace(ALONE, ALONE_X).replace(ALONE_FAR, ALONE_X) : SHOTS[shot].text) : '');
 
 /**
  * Baci e abbracci: con una persona sola in foto, Krea disegnava lei che bacia una copia di sé stessa (partita in Dreamz
@@ -194,7 +202,7 @@ async function photoJob(story, md) {
   const opening = messages.slice(0, idx + 1).filter((m) => m.role === 'assistant').length <= 2;
   const where = clip([story.scenario.place, opening ? story.scenario.setting : ''].filter(Boolean).join(' - '), 400);
   const touch = forced.level !== 'explicit' && touchMoment(md.hint || userText, reply);   // in esplicito la scena a due la regge già la posa
-  const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', touch ? TOUCH_HINT : '', where ? `(where the story started: ${where}; if the conversation has moved somewhere else, the conversation wins)` : ''].filter(Boolean).join(' ');
+  const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', touch ? TOUCH_HINT : '', costumeLine(story.scenario), where ? `(where the story started: ${where}; if the conversation has moved somewhere else, the conversation wins)` : ''].filter(Boolean).join(' ');
   const strong = forced.level === 'explicit' ? await explicitModel(story.ownerId) : null;
   const shot = pickShot(story, md.wantedShot, forced.level, { touch });
   const r = await llm.withGpu(`prompt della foto (${card.name})`, () => engineerPhoto({
@@ -418,7 +426,7 @@ export async function requestCover(ownerId, character, scenario) {
   start(md, async () => {
     const job = jobs.get(md.id);
     const coverShot = Math.random() < 0.5 ? 'wide' : 'candid';
-    const description = `the opening moment of this story, ${card.name} alone in the scene: ${clip([scenario.place, scenario.setting].filter(Boolean).join(' - '), 600)}`;
+    const description = `the opening moment of this story, ${card.name} alone in the scene: ${clip([scenario.place, scenario.setting].filter(Boolean).join(' - '), 600)} ${costumeLine(scenario)}`;
     const r = await llm.withGpu(`copertina (${card.name})`, () => engineerPhoto({
       workflow: w, card, state: { ...stateOf(story), scene: { ...stateOf(story).scene, place: scenario.place || '' } },
       media: { ...md, description }, user: profile(source.getUser(ownerId)), model: modelOf(ownerId), signal: job.ctrl.signal,

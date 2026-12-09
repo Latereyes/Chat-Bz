@@ -85,6 +85,23 @@ export function outfitNotes(messages, idx, n = 12) {
   }
   return said.slice(-3).join(' / ');
 }
+/**
+ * Solo chi è (viso, capelli, corpo, età), senza vestiti, posto e inquadratura. Serve a Dreamz, dove lo scenario cambia
+ * costumi e ambiente come con le Barbie (Andrea, 2026-12-09: la scheda di Hitomi descrive un selfie col maglione grigio
+ * alla scrivania, e Hitomi usciva col maglione anche in un'astronave).
+ */
+const NOT_BODY = /\b(?:wear\w*|wore|dressed|clothes|clothing|outfit|attire|style|sitting|standing|lying|holding|room|desk|apartment|office|home|background|lighting|lamp|window|shot|photo|selfie|camera|framed|frame|scene|setting|jewel\w*|necklace|earrings?|glasses)\b/i;
+const PHOTO_OF = /^(?:an?\s+)?(?:[a-z-]+\s+){0,3}(?:selfie|photo|photograph|picture|shot|portrait|snapshot)\s+of\s+/i;
+export function bodyLook(look) {
+  const kept = [];
+  for (const raw of String(look || '').split(/(?<=[.!?])\s+/)) {
+    const sentence = raw.replace(PHOTO_OF, '').trim();
+    if (!sentence || CLOTHES.test(sentence.replace(/\b(?:short|top)\b/gi, '')) || NOT_BODY.test(sentence)) continue;
+    kept.push(sentence.charAt(0).toUpperCase() + sentence.slice(1));
+  }
+  return kept.length ? kept.join(' ') : String(look || '').trim();
+}
+
 const timeLine = (when) => `Local time: ${when} (if the conversation clearly sets another time of day, follow the conversation).`;
 const outfitLine = (o) => (o ? `Clothes mentioned earlier in the conversation (keep them unless the latest messages change them): ${o}` : null);
 

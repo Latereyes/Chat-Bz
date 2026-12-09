@@ -1,5 +1,6 @@
 import { userText, selfGenderText } from '../../src/prompts.js';
 import { RELATIONS } from './scenarios.js';
+import { bodyLook } from '../../src/photo.js';
 
 /**
  * Prompt di Dreamz: il personaggio di ChatBz dentro uno scenario. Un solo messaggio di sistema stabile
@@ -68,7 +69,7 @@ ${s.setting || '(Free scenario: build it from the user\'s first messages.)'}
 ${s.place ? `\nWhere the story begins: ${s.place}.` : ''}
 Between you and the user: ${relation}.
 ${s.charRole ? `Your role: ${s.charRole}\n` : ''}${s.userRole ? `The user's role: ${s.userRole}\n` : ''}
-The scenario comes first and wins over everything below about you: if it gives you a job, a place, a past, a role, a relationship, a mood or a way of behaving (also about intimacy) that differs from your card, take them on fully for this story. From your card keep only what the scenario doesn't change: your look, your way of talking and your basic temperament.
+The scenario comes first and wins over everything below about you: if it gives you a job, a place, a past, a role, a relationship, a mood or a way of behaving (also about intimacy) that differs from your card, take them on fully for this story. From your card keep only what the scenario doesn't change: your face and body, your way of talking and your basic temperament. Your clothes, accessories, objects, habits and job belong to the scenario's world (its era, genre and place), like a doll dressed for a new set: never bring your everyday clothes or things (from your usual life) into it unless the scenario has them.
 
 # How you write
 - First person, present tense, like a novel: actions, gestures and expressions between asterisks, always in the Italian first person (*mi passo una mano tra i capelli*, *sorrido*, *ti guardo*: never *sorridi*, *ti guardi*, never the third person), dialogue as normal text. Alternate them naturally, and let your dialogue carry most of the reply.
@@ -92,7 +93,7 @@ ${chapterText(s, options.chapter)}
 # Who you are usually (your card: the scenario wins where they differ)
 ## Personality
 ${c.personality || '(not specified: improvise a coherent personality and keep it)'}
-${c.life ? `\n## Your usual life (background; the scenario wins where it differs)\n${c.life}\n` : ''}${c.speech ? `\n## How you talk\n${c.speech}\n` : ''}${c.boundaries ? `\n## Your usual boundaries (the scenario and the story's intensity win where they differ)\n${c.boundaries}\n` : ''}${c.look ? `\n## Your appearance\n${c.look}\n` : ''}${notes ? `\n# Things to remember in this story (written by the user)\n${notes}\n` : ''}
+${c.life ? `\n## Your usual life (background; the scenario wins where it differs)\n${c.life}\n` : ''}${c.speech ? `\n## How you talk\n${c.speech}\n` : ''}${c.boundaries ? `\n## Your usual boundaries (the scenario and the story's intensity win where they differ)\n${c.boundaries}\n` : ''}${c.look ? `\n## Your face and body (clothes come from the scenario)\n${bodyLook(c.look)}\n` : ''}${notes ? `\n# Things to remember in this story (written by the user)\n${notes}\n` : ''}
 ${finalChecks(c, user)}
 ${sceneText(options.scene)}${challengeText(challenge, level)}`;
 }
@@ -179,10 +180,11 @@ Reply ONLY with JSON: {"delta": 0, "why": "...", "objective_met": false}`;
 export const nextChapter = (chapter) => `((The story moves on to the next chapter: "${chapter.title}". ${chapter.goal} Write the transition now, from your point of view: a natural time skip or change of place is fine. Don't write the user's actions.))`;
 
 /** Ricordo della scena: dove siete, cosa indossa il personaggio, cosa succede (JSON, in inglese). */
-export function scenePrompt({ character, previous }) {
-  return `You keep track of the scene in a roleplay between ${character.name} and the user. Read the latest messages and reply ONLY with JSON:
-{"place": "where they are right now, short", "outfit": "what ${character.name} is wearing right now (clothes, or how undressed), short", "activity": "what is happening right now, one short sentence"}
-Write in English. Keep what the previous scene says unless the messages change it.${previous ? `\nPrevious scene: ${JSON.stringify(previous)}` : ''}`;
+export function scenePrompt({ character, previous, scenario }) {
+  const world = scenario ? [scenario.category, scenario.title, scenario.place].filter(Boolean).join(', ') : '';
+  return `You keep track of the scene in a roleplay between ${character.name} and the user${world ? ` (the story's world: ${world})` : ''}. Read the latest messages and reply ONLY with JSON:
+{"place": "where they are right now, short", "outfit": "what ${character.name} is wearing right now (clothes, or how undressed), short but specific", "activity": "what is happening right now, one short sentence"}
+Write in English. Keep what the previous scene says unless the messages change it. If the messages never say what ${character.name} wears, choose what a woman of this story's world would really wear here (era, genre, place), concrete and specific (fabric, color, cut, e.g. "a fitted silver flight suit" in a spaceship, "a red ski jacket and black ski pants" on the slopes); never generic words like "casual attire".${previous ? `\nPrevious scene: ${JSON.stringify(previous)}` : ''}`;
 }
 
 /** Tre risposte possibili per l'utente (pulsante «Suggerisci»). */

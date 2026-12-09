@@ -165,7 +165,7 @@ export async function refreshScene(story, { force = false } = {}) {
   const text = msgs.slice(-8).map((m) => `${m.role === 'user' ? 'USER' : character.name.toUpperCase()}: ${m.content.slice(0, 1500)}`).join('\n\n');
   const out = await llm.withGpu('ricordo della scena', () => llm.complete({
     model: modelOf(story.ownerId), format: 'json', options: { temperature: 0.2 },
-    messages: [{ role: 'system', content: scenePrompt({ character, previous: prev && { place: prev.place, outfit: prev.outfit, activity: prev.activity } }) }, { role: 'user', content: text }],
+    messages: [{ role: 'system', content: scenePrompt({ character, scenario: story.scenario, previous: prev && { place: prev.place, outfit: prev.outfit, activity: prev.activity } }) }, { role: 'user', content: text }],
   }), { priority: 'low' });
   const j = llm.parseJson(out) || {};
   const clip = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 200);

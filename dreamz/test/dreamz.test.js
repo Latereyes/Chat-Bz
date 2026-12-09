@@ -339,7 +339,8 @@ test('inquadrature: lei sola, mai chi guarda, e senza scelta tutto come in ChatB
   const base = { card: { name: 'Giulia', gender: 'donna', age: 30, look: 'brown hair' }, state: { scene: { presence: 'together' } }, media: { description: 'x', width: 768, height: 1024 }, level: 'neutral' };
   const wide = photoRequest({ ...base, shot: SHOTS.wide.text });
   assert.match(wide, /wide shot/);
-  assert.match(wide, /his face is never visible/);
+  assert.match(wide, /is not in it/);
+  assert.match(SHOTS.pov.text, /his face is never visible/);
   assert.doesNotMatch(wide, /taken a moment ago with a phone/);
   assert.match(photoRequest(base), /taken a moment ago with a phone/);
   const { withLead } = await import('../src/media.js');
@@ -365,4 +366,19 @@ test('foto: baci con una persona sola dal tuo sguardo; inquadrature in esplicito
   assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'by the tavern fireplace', outfit: 'silk blouse, open' }), false);
   assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'her bedroom upstairs', outfit: 'a silk blouse' }), true);
   assert.equal(sceneChanged(null, { place: 'x' }), false);
+});
+
+test('costumi dallo scenario: della scheda restano viso e corpo, i vestiti li decide il mondo della storia', async () => {
+  const { bodyLook } = await import('../../src/photo.js');
+  const { scenePrompt, systemPrompt } = await import('../src/prompt.js');
+  const { costumeLine } = await import('../src/media.js');
+  const look = 'A candid phone selfie of a 26-year-old East Asian woman with a heart-shaped face. She has thick black hair in a low ponytail. She is wearing a cozy, oversized grey sweater. She is sitting at a cluttered desk in her apartment. The shot is a bit informal.';
+  assert.equal(bodyLook(look), 'A 26-year-old East Asian woman with a heart-shaped face. She has thick black hair in a low ponytail.');
+  assert.equal(bodyLook('Italian man, 34, short dark beard, light skin. Usually wears an apron.'), 'Italian man, 34, short dark beard, light skin.');
+  const scenario = { title: 'Sospiri nello Spazio', category: 'Sci-fi', place: 'Luxury spaceship suite', setting: 'x', relation: 'sconosciuti' };
+  assert.match(scenePrompt({ character: { name: 'Hitomi' }, scenario }), /Sci-fi, Sospiri nello Spazio, Luxury spaceship suite[\s\S]*never generic words/);
+  assert.match(costumeLine(scenario), /world of this story \(Sci-fi, Sospiri nello Spazio, Luxury spaceship suite\)/);
+  const sys = systemPrompt({ character: { name: 'Hitomi', age: 26, gender: 'donna', personality: 'x', look }, scenario, level: 'hot', user: {} });
+  assert.doesNotMatch(sys, /grey sweater/);
+  assert.match(sys, /like a doll dressed for a new set/);
 });
