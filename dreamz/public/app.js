@@ -555,6 +555,7 @@ async function storyPage(id) {
   }
   const addMedia = (items) => { current.story.media.push(...items); refreshMedia(); pollMedia(); };
 
+  const SHOT_LABEL = { pov: '👀 Il tuo sguardo', selfie: '🤳 Selfie', candid: '🚶 Da qualche passo', wide: '🏞️ Da lontano', angle: '📐 Angolo insolito' };
   const ALLOWED = { soft: ['neutral'], hot: ['neutral', 'sensual'], explicit: ['neutral', 'sensual', 'explicit'] };
   function photoDialog() {
     let level = '';
@@ -565,6 +566,9 @@ async function storyPage(id) {
       <div class="field-label">Filtro</div>
       <div class="chips" id="plv"><button class="chip on" data-v="">✨ Automatico</button>${allowed.map((l) => `<button class="chip" data-v="${l}">${PHOTO_LV[l]}</button>`).join('')}</div>
       <p class="note">Automatico: lo decide la scena, mai oltre l'intensità della storia (${LEVELS[current.story.level]}).</p>
+      <div class="field-label">Inquadratura</div>
+      <div class="chips" id="shot"><button class="chip on" data-s="">🎲 Varia</button>${Object.entries(SHOT_LABEL).map(([k, v]) => `<button class="chip" data-s="${k}">${v}</button>`).join('')}</div>
+      <p class="note">Ci sei solo tu a guardare: in foto c'è solo ${esc(c.name)}. «Varia» cambia inquadratura a ogni foto.</p>
       <div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">📷 Scatta</button></div></div>`);
     el.querySelector('#plv').onclick = (e) => {
       const b = e.target.closest('[data-v]');
@@ -572,9 +576,16 @@ async function storyPage(id) {
       level = b.dataset.v;
       el.querySelectorAll('#plv .chip').forEach((x) => x.classList.toggle('on', x === b));
     };
+    let shot = '';
+    el.querySelector('#shot').onclick = (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      shot = b.dataset.s;
+      el.querySelectorAll('#shot .chip').forEach((x) => x.classList.toggle('on', x === b));
+    };
     el.querySelector('#ok').onclick = async (e) => {
       e.currentTarget.disabled = true;
-      try { addMedia([await api(`/api/stories/${sid}/photo`, { method: 'POST', body: { hint: el.querySelector('#hint').value, level } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
+      try { addMedia([await api(`/api/stories/${sid}/photo`, { method: 'POST', body: { hint: el.querySelector('#hint').value, level, shot } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
     };
   }
   function videoDialog(sourceId) {
@@ -655,7 +666,7 @@ async function storyPage(id) {
   }
   function mediaDetails(x) {
     openModal(`<div class="inner"><h3>${x.type === 'video' ? '🎬 Video' : '📷 Foto'}</h3>
-      ${x.levelText ? `<p class="sub">Filtro: ${esc(x.levelText)}</p>` : ''}
+      ${x.levelText ? `<p class="sub">Filtro: ${esc(x.levelText)}${x.shotText ? ` · Inquadratura: ${esc(x.shotText)}` : ''}</p>` : ''}
       ${x.hint ? `<div class="field-label">Cosa avevi chiesto</div><p>${esc(x.hint)}</p>` : ''}
       <div class="field-label">Prompt</div><pre class="prompt">${esc(x.prompt || '(ancora da scrivere)')}</pre>
       <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);

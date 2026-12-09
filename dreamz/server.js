@@ -328,8 +328,8 @@ app.delete('/api/stories/:id/messages/:mid', wrap(async (req, res) => {
 // ---- Foto e video della scena (src/media.js): rispondono subito, la generazione va avanti in coda ----
 const PHOTO_LEVELS = ['neutral', 'sensual', 'explicit'];
 app.post('/api/stories/:id/photo', wrap(async (req, res) => {
-  const { hint, level, messageId } = req.body || {};
-  res.json(await media.requestPhoto(ownStory(req), { hint: String(hint || ''), level: PHOTO_LEVELS.includes(level) ? level : null, messageId }));
+  const { hint, level, messageId, shot } = req.body || {};
+  res.json(await media.requestPhoto(ownStory(req), { hint: String(hint || ''), level: PHOTO_LEVELS.includes(level) ? level : null, messageId, shot: String(shot || '') }));
 }));
 app.post('/api/stories/:id/video', wrap(async (req, res) => {
   const { hint, seconds, sourceId } = req.body || {};

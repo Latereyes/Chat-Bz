@@ -103,18 +103,55 @@ const clip = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---- Foto ----
 /**
+ * Inquadrature di Dreamz (Andrea, 2026-12-09): sempre lei sola, tu mai in foto (al massimo le tue mani nel tuo sguardo),
+ * ma più varietà delle foto da chat di ChatBz, che erano quasi sempre selfie o primi piani dal telefono.
+ */
+// prova sul PC 2026-12-09: con la sola regola Gemma scriveva «wide» ma descriveva lo stesso mezzo busto; ora la regola
+// chiede l'inquadratura nella prima frase e il server mette comunque in testa al prompt le parole dell'inquadratura (lead)
+const ALONE = 'Only she is in the photo: the viewer never appears (at most their hands, in a first-person shot), no other people. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
+export const SHOTS = {
+  pov: { label: 'Il tuo sguardo', lead: ['first-person view, close up', 'first-person view, waist up'],
+    text: `Point of view: the viewer's own eyes, close, as if right in front of her (face and shoulders, or waist up); she reacts to the viewer. ${ALONE}` },
+  selfie: { label: 'Selfie', lead: ['selfie at arm\'s length', 'mirror selfie'],
+    text: `Framing: she takes a selfie for the viewer, at arm's length or in a mirror. ${ALONE}` },
+  candid: { label: 'Da qualche passo', lead: ['candid full-body shot from a few meters away', 'candid shot from a few meters away, knees up'],
+    text: `Framing: a candid shot taken by the viewer from a few meters away: she is caught in the moment, not posing, often not looking at the camera; full body or knees up, the surroundings clearly visible around her. ${ALONE}` },
+  wide: { label: 'Da lontano', lead: ['wide shot from across the room, full body, she is small in the frame'],
+    text: `Framing: a wide shot taken by the viewer from across the place: she is full body and small in the frame (a third of its height or less), and the whole setting is clearly visible around her (the place tells the story). ${ALONE}` },
+  angle: { label: 'Angolo insolito', lead: ['low angle shot from below', 'high angle shot from above', 'shot through a doorway'],
+    text: `Framing: taken by the viewer from an unusual angle (from low down, from above, through a doorway, past an object in the foreground), medium or full shot. ${ALONE}` },
+};
+/** Mette le parole dell'inquadratura in testa al prompt, dopo la parola chiave della LoRA del personaggio (mai con HMNSFW). */
+export function withLead(prompt, shot, trigger) {
+  const leads = SHOTS[shot]?.lead;
+  if (!leads || /^HMNSFW\b/i.test(prompt)) return prompt;
+  const lead = leads[Math.floor(Math.random() * leads.length)];
+  if (trigger && prompt.startsWith(`${trigger}, `)) return `${trigger}, ${lead}, ${prompt.slice(trigger.length + 2)}`;
+  return `${lead}, ${prompt}`;
+}
+// «Varia»: un'inquadratura diversa dall'ultima della storia; in esplicito comanda il POV della chat (le indicazioni dell'utente)
+const AUTO = ['pov', 'pov', 'candid', 'candid', 'wide', 'angle', 'selfie'];
+function pickShot(story, wanted, level) {
+  if (SHOTS[wanted]) return wanted;
+  if (level === 'explicit') return null;
+  const last = db.mediaOfStory(story.id).findLast((m) => m.type === 'image' && m.shot)?.shot;
+  const pool = AUTO.filter((k) => k !== last);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/**
  * Foto del personaggio nel momento della storia. hint: cosa vuoi vedere (facoltativo, anche in italiano);
  * level: filtro scelto a mano (neutral|sensual|explicit) o vuoto per deciderlo dalla scena.
  * Risponde subito con il media in preparazione; il resto va avanti in coda.
  */
-export async function requestPhoto(story, { hint = '', level, messageId, auto = false } = {}) {
+export async function requestPhoto(story, { hint = '', level, messageId, auto = false, shot = '' } = {}) {
   if (!(await status()).photo) throw httpError(503, (await status()).reason || 'Foto non disponibili', 'media_disabled');
   const card = cardOf(story);
   const { message } = moment(story, messageId);
   const w = getWorkflow(INSTANT[card.style] || INSTANT.krea, 'image');
   const aspect = '3:4';
   const md = db.addMedia(story.id, message.id, {
-    type: 'image', status: 'engineering', auto: !!auto || undefined, hint: clip(hint, 600), wanted: level || null, workflow: w.id, aspect, ...dimensions(w, aspect), seed: randomSeed(), prompt: '',
+    type: 'image', status: 'engineering', auto: !!auto || undefined, hint: clip(hint, 600), wanted: level || null, wantedShot: SHOTS[shot] ? shot : null, workflow: w.id, aspect, ...dimensions(w, aspect), seed: randomSeed(), prompt: '',
   });
   start(md, () => photoJob(story, md));
   return publicMedia(md);
@@ -132,11 +169,12 @@ async function photoJob(story, md) {
   const forced = levelOf(story, card, { userText: [userText, md.hint].join('\n'), reply, wanted: md.wanted });
   const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', `(where the story started: ${clip([story.scenario.place, story.scenario.setting].filter(Boolean).join(' - '), 400)}; if the conversation has moved somewhere else, the conversation wins)`].filter(Boolean).join(' ');
   const strong = forced.level === 'explicit' ? await explicitModel(story.ownerId) : null;
+  const shot = pickShot(story, md.wantedShot, forced.level);
   const r = await llm.withGpu(`prompt della foto (${card.name})`, () => engineerPhoto({
     workflow: w, card, state: stateOf(story), media: { ...md, description }, messages, idx, userText: md.hint || userText, reply, user,
-    model: modelOf(story.ownerId), explicitModel: strong, signal: job.ctrl.signal, level: forced,
+    model: modelOf(story.ownerId), explicitModel: strong, signal: job.ctrl.signal, level: forced, shot: shot ? SHOTS[shot].text : '',
   }), { onWait: (t) => { job.wait = t; } });
-  Object.assign(md, { prompt: r.prompt, level: r.level, levelReason: r.reason, charLora: !!r.charLora, lenovo: r.lenovo, status: 'queued' });
+  Object.assign(md, { prompt: withLead(r.prompt, shot, card.lora?.trigger), level: r.level, levelReason: r.reason, charLora: !!r.charLora, lenovo: r.lenovo, shot: shot || null, status: 'queued' });
   db.saveMedia(md);
   await render(story, md, card);
 }
@@ -325,7 +363,7 @@ export function publicMedia(m) {
     id: m.id, messageId: m.messageId, type: m.type, status: m.status, hint: m.hint || '', prompt: m.prompt || '',
     level: m.level || null, levelText: m.level ? `${LEVEL_LABEL[m.level]}${m.levelReason ? ` · ${m.levelReason}` : ''}` : '',
     url: m.file ? `/media/${m.file}` : null, width: m.width, height: m.height, seconds: m.totalSeconds || m.seconds || null, sourceId: m.sourceId || null,
-    mode: m.mode || null, auto: !!m.auto, storyId: m.storyId,
+    mode: m.mode || null, auto: !!m.auto, storyId: m.storyId, shot: m.shot || null, shotText: SHOTS[m.shot]?.label || '',
     error: m.error || null, createdAt: m.createdAt,
     progress: job?.progress || null, phase: job?.phase || '', wait: job?.wait || '',
   };
@@ -352,13 +390,14 @@ export async function requestCover(ownerId, character, scenario) {
   db.putCover(ownerId, character.id, scenario.id, { status: 'engineering', jobId: md.id, file: old?.file || null });
   start(md, async () => {
     const job = jobs.get(md.id);
+    const coverShot = Math.random() < 0.5 ? 'wide' : 'candid';
     const description = `the opening moment of this story, ${card.name} alone in the scene: ${clip([scenario.place, scenario.setting].filter(Boolean).join(' - '), 600)}`;
     const r = await llm.withGpu(`copertina (${card.name})`, () => engineerPhoto({
       workflow: w, card, state: { ...stateOf(story), scene: { ...stateOf(story).scene, place: scenario.place || '' } },
       media: { ...md, description }, user: profile(source.getUser(ownerId)), model: modelOf(ownerId), signal: job.ctrl.signal,
-      level: { level: 'neutral', reason: 'copertina' },
+      level: { level: 'neutral', reason: 'copertina' }, shot: SHOTS[coverShot].text,
     }), { priority: 'low', onWait: (t) => { job.wait = t; } });
-    Object.assign(md, { prompt: r.prompt, level: 'neutral', charLora: !!r.charLora, lenovo: r.lenovo, status: 'queued' });
+    Object.assign(md, { prompt: withLead(r.prompt, coverShot, card.lora?.trigger), level: 'neutral', charLora: !!r.charLora, lenovo: r.lenovo, status: 'queued' });
     db.putCover(ownerId, character.id, scenario.id, { status: 'queued', jobId: md.id, file: old?.file || null });
     await render(story, md, card);
   }, { saveAs: (m) => {

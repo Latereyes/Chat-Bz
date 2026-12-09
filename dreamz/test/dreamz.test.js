@@ -333,6 +333,21 @@ test('filtro delle foto: segue la scena, mai oltre l’intensità della storia',
   assert.equal(levelOf(story('explicit'), card, { userText: 'ciao', floor: 'explicit' }).level, 'explicit');
 });
 
+test('inquadrature: lei sola, mai chi guarda, e senza scelta tutto come in ChatBz', async () => {
+  const { photoRequest } = await import('../../src/photo.js');
+  const { SHOTS } = await import('../src/media.js');
+  const base = { card: { name: 'Giulia', gender: 'donna', age: 30, look: 'brown hair' }, state: { scene: { presence: 'together' } }, media: { description: 'x', width: 768, height: 1024 }, level: 'neutral' };
+  const wide = photoRequest({ ...base, shot: SHOTS.wide.text });
+  assert.match(wide, /wide shot/);
+  assert.match(wide, /the viewer never appears/);
+  assert.doesNotMatch(wide, /taken a moment ago with a phone/);
+  assert.match(photoRequest(base), /taken a moment ago with a phone/);
+  const { withLead } = await import('../src/media.js');
+  assert.equal(withLead('G1ul1a, A photo of her.', 'wide', 'G1ul1a'), 'G1ul1a, wide shot from across the room, full body, she is small in the frame, A photo of her.');
+  assert.equal(withLead('HMNSFW cowgirl, x', 'wide', 'G1ul1a'), 'HMNSFW cowgirl, x');
+  assert.equal(withLead('A photo.', null, 'G1ul1a'), 'A photo.');
+});
+
 test('il database di ChatBz resta com\'era', () => {
   assert.ok(chatbzBytes().equals(before0));
 });
