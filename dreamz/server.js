@@ -101,7 +101,10 @@ app.get('/api/characters/:id', wrap(async (req, res) => {
 app.post('/api/characters/:id/scenarios/invent', wrap(async (req, res) => {
   const c = ownCharacter(req);
   const made = await stories.inventScenarios(req.user.id, c);
-  res.json(made.map((s) => publicScenario(s, c)));
+  // copertina subito, in fila dopo il resto (se ComfyUI c'è): la galleria la mostra appena pronta
+  if ((await media.status()).photo) for (const s of made) await media.requestCover(req.user.id, c, s).catch(() => {});
+  const covers = media.coversOf(req.user.id, c.id);
+  res.json(made.map((s) => publicScenario(s, c, covers)));
 }));
 
 /** Scenario del personaggio (del catalogo o tuo), per le copertine. */

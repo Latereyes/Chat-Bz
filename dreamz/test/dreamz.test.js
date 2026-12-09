@@ -111,6 +111,8 @@ test('prompt: scenario, intensità e cronologia tagliata dal fondo', async () =>
   assert.match(sys2, /last chapter/);
   assert.match(sys2, /Place: the dining car/);
   assert.match(sys2, /wearing: a red dress/);
+  assert.match(sys, /Before every reply/);
+  assert.match(sys, /neutral, the same way every time/);
   assert.deepEqual(takePhotoTag('*sorride* Guarda qui.\n[photo: a selfie on the train]'), { text: '*sorride* Guarda qui.', photo: 'a selfie on the train' });
   assert.deepEqual(takePhotoTag('niente foto'), { text: 'niente foto', photo: null });
   const history = [{ role: 'assistant', content: 'apertura' }, ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `m${i} `.repeat(50) }))];

@@ -255,6 +255,7 @@ async function characterPage(id) {
       } catch (err) { fail(err); }
       inventing = false;
       draw();
+      pollCovers();
       return;
     }
     const b = e.target.closest('[data-i]');
