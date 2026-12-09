@@ -96,12 +96,23 @@ test('scenari: intensità mai oltre il tetto del personaggio', async () => {
 });
 
 test('prompt: scenario, intensità e cronologia tagliata dal fondo', async () => {
-  const { systemPrompt, buildMessages, cleanReply } = await import('../src/prompt.js');
+  const { systemPrompt, buildMessages, cleanReply, takePhotoTag } = await import('../src/prompt.js');
   const sys = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x', intimacy: 'mai' }, scenario: { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti' }, level: 'soft', user: { name: 'Andrea', gender: 'uomo' } });
   assert.match(sys, /A night train\./);
   assert.match(sys, /Intensity: romantic/);
   assert.match(sys, /Andrea is a man/);
-  assert.match(sys, /cannot send photos/);
+  assert.match(sys, /Never say you are sending a photo/);
+  assert.doesNotMatch(sys, /Chapter/);
+  // foto spontanee, capitolo in corso e ricordo della scena
+  const scenario = { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti', chapters: [{ title: 'Il viaggio', goal: 'Meet.' }, { title: 'La notte', goal: 'Get close.' }] };
+  const sys2 = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x' }, scenario, level: 'hot', user: {}, options: { autoPhoto: true, chapter: 1, scene: { place: 'the dining car', outfit: 'a red dress' } } });
+  assert.match(sys2, /\[photo: /);
+  assert.match(sys2, /Chapter 2 of 2: La notte\nGet close\./);
+  assert.match(sys2, /last chapter/);
+  assert.match(sys2, /Place: the dining car/);
+  assert.match(sys2, /wearing: a red dress/);
+  assert.deepEqual(takePhotoTag('*sorride* Guarda qui.\n[photo: a selfie on the train]'), { text: '*sorride* Guarda qui.', photo: 'a selfie on the train' });
+  assert.deepEqual(takePhotoTag('niente foto'), { text: 'niente foto', photo: null });
   const history = [{ role: 'assistant', content: 'apertura' }, ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `m${i} `.repeat(50) }))];
   const msgs = buildMessages({ system: 'S', history, budget: 1000 });
   assert.equal(msgs[0].role, 'system');
@@ -110,6 +121,7 @@ test('prompt: scenario, intensità e cronologia tagliata dal fondo', async () =>
   assert.match(msgs.at(-1).content, /m19/);
   assert.ok(msgs.length < history.length);
   assert.equal(cleanReply('**Giulia:** *ride* ciao ((nota))', 'Giulia Ferraris'), '*ride* ciao');
+  assert.equal(cleanReply('*sbadiglia* Che notte.\n\n[Chapter 2: Sotto le stelle]', 'Giulia'), '*sbadiglia* Che notte.');
 });
 
 test('accesso con gli utenti di ChatBz', async () => {
@@ -176,6 +188,28 @@ test('storia: apertura, risposta in streaming, rigenera, continua, riavvolgi', a
   const list = (await call('/api/stories')).data;
   assert.equal(list[0].id, id);
   assert.equal(list[0].scenario.title, 'Straordinari');
+});
+
+test('capitoli e foto spontanee', async () => {
+  const s = (await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: 'treno-notte', level: 'hot' } })).data;
+  await call(`/api/stories/${s.id}/opening`, { method: 'POST' });
+  let story = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(story.scenario.chapters.length, 3);
+  assert.equal(story.options.chapter, 0);
+  assert.match(seen.at(-1).messages[0].content, /Chapter 1 of 3/);
+  const next = await call(`/api/stories/${s.id}/chapter`, { method: 'POST' });
+  assert.equal(next.data.at(-1).type, 'done');
+  assert.match(seen.at(-1).messages[0].content, /Chapter 2 of 3/);
+  assert.match(seen.at(-1).messages.at(-1).content, /next chapter/);
+  await call(`/api/stories/${s.id}/chapter`, { method: 'POST' });
+  assert.equal((await call(`/api/stories/${s.id}/chapter`, { method: 'POST' })).status, 400);   // già all'ultimo
+  const on = await call(`/api/stories/${s.id}`, { method: 'PATCH', body: { autoPhoto: true } });
+  assert.equal(on.data.options.autoPhoto, true);
+  await call(`/api/stories/${s.id}/continue`, { method: 'POST' });
+  assert.match(seen.at(-1).messages[0].content, /\[photo: /);
+  story = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(story.options.chapter, 2);
+  assert.ok(story.scenario.chapters.every((c) => c.title && c.goal));
 });
 
 test('il tetto del personaggio vale anche se la storia chiede di più', async () => {

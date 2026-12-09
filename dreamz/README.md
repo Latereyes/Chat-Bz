@@ -7,6 +7,11 @@ Rispetto a ChatBz:
 - **Stessi personaggi**: Dreamz legge personaggi, foto profilo e utenti di ChatBz in **sola lettura** (`data/chatbz.sqlite`, `data/media`, `data/users.json`). Un personaggio creato o cambiato in ChatBz compare subito anche qui. Non scrive mai nel database di ChatBz.
 - **Niente social**, niente relazione continua, niente appuntamento: solo storie a scenari.
 - **Foto e video della scena** su ComfyUI, con le regole delle foto di ChatBz (`src/photo.js`: filtro, LoRA del personaggio e del corpo, ritocco del volto; `src/minimax.js` per i video). «📷 Foto» fa una foto del momento (puoi dire cosa vuoi vedere e scegliere il filtro), «🎬 Video» anima l'ultima foto (o ne scatta prima una) in 5 o 10 secondi; ogni foto ha anche «🎬» per animarla. Il filtro segue la scena ma **non supera mai l'intensità della storia** (Romantica → Normale, Sensuale → fino a Sensuale, Esplicita → fino a Esplicito). I file stanno in `data/dreamz/media/<utente>/`; riavvolgere o eliminare la storia li cancella.
+- **Foto spontanee** (menu ⋯ della storia): il personaggio chiude il messaggio con `[photo: …]` quando un momento merita una foto; il server toglie l'etichetta e scatta la foto (mai due risposte di fila).
+- **Ricordo della scena**: ogni 3 risposte (e prima di ogni foto) Gemma riassume luogo, vestiti e cosa succede; va nel prompt della storia e nelle foto. Si vede nel menu ⋯ («Dove siete adesso»).
+- **Capitoli**: ogni scenario del catalogo ha 3 tappe; il pulsante «⏭» passa alla successiva e il personaggio scrive il passaggio. Anche gli scenari inventati da Gemma ne hanno.
+- **Copertine**: «🎨 Crea le copertine» nella pagina del personaggio fa una foto (sempre Normale) per ogni scenario; 🎨 nella finestra dello scenario la rifà.
+- **Galleria**: le foto e i video di tutte le storie con il personaggio (pagina del personaggio) e quelli della storia (menu ⋯). «⏩» su un video lo continua di 5 o 10 secondi.
 - Testo, foto e video passano da una sola fila (`src/llm.js`). Se l'agent del PC è acceso, Dreamz chiede a lui il turno sulla GPU come ChatBz (lui scarica Ollama o ComfyUI quando serve l'altro); senza agent Dreamz scarica Ollama prima di ComfyUI e libera ComfyUI solo se l'aveva usato lui.
 
 ## Avvio

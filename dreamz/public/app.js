@@ -158,7 +158,11 @@ async function explore() {
 async function characterPage(id) {
   setTab('explore');
   view.innerHTML = `<div class="hero"><div class="pic skel"></div><div></div></div>`;
-  const { character: c, scenarios, stories } = await api(`/api/characters/${encodeURIComponent(id)}`);
+  const [{ character: c, scenarios, stories }, gallery, mediaInfo] = await Promise.all([
+    api(`/api/characters/${encodeURIComponent(id)}`),
+    api(`/api/characters/${encodeURIComponent(id)}/media`).catch(() => []),
+    api('/api/meta').then((m) => m.media).catch(() => ({})),
+  ]);
   const cats = ['Tutti', ...new Set(scenarios.map((s) => s.category))];
   let cat = 'Tutti';
   let inventing = false;
@@ -176,9 +180,44 @@ async function characterPage(id) {
         <a class="btn primary jump" href="#scenari">Scegli uno scenario ↓</a>
       </div>
     </section>
-    <h2 id="scenari">Scegli uno scenario</h2>
+    ${gallery.length ? `<h2>📷 Foto e video <small class="count">${gallery.length}</small></h2><div class="gallery" id="gal">${gallery.slice(0, 12).map(galleryItem).join('')}</div>
+      ${gallery.length > 12 ? '<button class="link" id="gal-all">Vedi tutte</button>' : ''}` : ''}
+    <div class="h2-row"><h2 id="scenari">Scegli uno scenario</h2>
+      ${mediaInfo.photo ? `<button class="btn small" id="covers" title="Una foto di ${esc(c.name)} dentro ogni scenario, al posto dell'emoji">🎨 Crea le copertine</button>` : ''}</div>
     <div class="chips scroll" id="cats"></div>
     <div class="scenarios" id="scns"></div>`;
+  const galEl = $('#gal');
+  if (galEl) galEl.onclick = (e) => { const t = e.target.closest('[data-g]'); if (t) showMedia(gallery[Number(t.dataset.g)]); };
+  const galAll = $('#gal-all');
+  if (galAll) galAll.onclick = () => { galEl.innerHTML = gallery.map(galleryItem).join(''); galAll.remove(); };
+  // copertine in preparazione: si ricontrolla finché non sono pronte
+  let coverT = null;
+  const pendingCover = () => scenarios.some((s) => ['engineering', 'queued', 'running'].includes(s.cover?.image?.status));
+  const pollCovers = () => {
+    clearTimeout(coverT);
+    if (!pendingCover()) return;
+    coverT = setTimeout(async () => {
+      if (!document.body.contains($('#scns'))) return;
+      try {
+        const covers = await api(`/api/characters/${encodeURIComponent(c.id)}/covers`);
+        for (const s of scenarios) if (covers[s.id]) s.cover = { ...s.cover, image: covers[s.id] };
+        draw();
+      } catch {}
+      pollCovers();
+    }, 3000);
+  };
+  const coversBtn = $('#covers');
+  if (coversBtn) coversBtn.onclick = async () => {
+    coversBtn.disabled = true;
+    try {
+      const r = await api(`/api/characters/${encodeURIComponent(c.id)}/covers`, { method: 'POST' });
+      for (const s of scenarios) if (r.covers[s.id]) s.cover = { ...s.cover, image: r.covers[s.id] };
+      toast(r.started ? `${r.started} copertine in fila: arrivano una alla volta` : 'Tutti gli scenari hanno già la copertina');
+      draw();
+      pollCovers();
+    } catch (err) { fail(err); }
+    coversBtn.disabled = false;
+  };
   const more = $('#more');
   if (more) more.onclick = () => { $('#bio').classList.toggle('clamp'); more.textContent = $('#bio').classList.contains('clamp') ? 'Leggi tutto' : 'Mostra meno'; };
   $('.jump').onclick = (e) => { e.preventDefault(); $('#scenari').scrollIntoView({ behavior: 'smooth' }); };
@@ -194,8 +233,8 @@ async function characterPage(id) {
         <div class="body"><div class="title">Scrivi il tuo scenario</div><div class="tl">Racconta la situazione come vuoi tu.</div></div>
       </button>` : '';
     $('#scns').innerHTML = actions + scenarios.filter((s) => cat === 'Tutti' || s.category === cat).map((s) => `
-      <button class="scn" data-i="${scenarios.indexOf(s)}">
-        <div class="cover" style="${coverStyle(s)}"><span class="emo">${esc(s.cover?.emoji || '✨')}</span>
+      <button class="scn${s.cover?.image?.url ? ' has-img' : ''}" data-i="${scenarios.indexOf(s)}">
+        <div class="cover" style="${coverStyle(s)}">${coverInner(s)}
           <div class="badges">${levelBadge(s.level)}${s.source === 'custom' ? '<span class="badge mine">Tuo</span>' : s.source === 'suggested' ? '<span class="badge mine">Su misura</span>' : ''}</div></div>
         <div class="body"><div class="title">${esc(s.title)}</div><div class="tl">${esc(s.tagline)}</div></div>
       </button>`).join('');
@@ -223,6 +262,28 @@ async function characterPage(id) {
   };
   view.querySelectorAll('[data-story]').forEach((r) => { r.onclick = () => { location.hash = `#/s/${r.dataset.story}`; }; });
   draw();
+  pollCovers();
+}
+
+/** Copertina di uno scenario: la foto se c'è, altrimenti l'emoji (con la rotella se la foto è in preparazione). */
+function coverInner(s) {
+  const img = s.cover?.image;
+  if (img?.url) return `<img src="${esc(img.url)}" alt="" loading="lazy">${['engineering', 'queued', 'running'].includes(img.status) ? '<span class="cover-wait"><span class="spinner"></span></span>' : ''}`;
+  return `<span class="emo">${esc(s.cover?.emoji || '✨')}</span>${['engineering', 'queued', 'running'].includes(img?.status) ? '<span class="cover-wait"><span class="spinner"></span></span>' : ''}`;
+}
+
+/** Una foto o un video della galleria (anteprima quadrata). */
+function galleryItem(x, i) {
+  return `<button class="g-item" data-g="${i}" title="${esc(x.storyTitle || '')}">${x.type === 'video'
+    ? `<video src="${esc(x.url)}#t=0.5" muted playsinline preload="metadata"></video><span class="play">▶ ${x.seconds || ''}s</span>`
+    : `<img src="${esc(x.url)}" alt="" loading="lazy">`}</button>`;
+}
+
+/** Foto o video a schermo intero. */
+function showMedia(x) {
+  const el = openModal(`<div class="viewer">${x.type === 'video' ? `<video src="${esc(x.url)}" controls autoplay loop playsinline></video>` : `<img src="${esc(x.url)}" alt="">`}
+    <div class="viewer-bar">${x.storyTitle ? `<span class="viewer-t">${esc(x.storyTitle)}</span>` : ''}<a class="btn" href="${esc(x.url)}" download>⬇ Scarica</a><button class="btn" data-close>Chiudi</button></div></div>`);
+  el.classList.add('wide');
 }
 
 function storyRow(s) {
@@ -254,7 +315,8 @@ function bindLevels(el, onPick) {
 function scenarioDialog(c, s, refresh) {
   let level = s.level;
   const el = openModal(`
-    <div class="cover" style="${coverStyle(s)}">${esc(s.cover?.emoji || '✨')}<button class="icon-btn close" data-close>✕</button></div>
+    <div class="cover${s.cover?.image?.url ? ' has-img' : ''}" style="${coverStyle(s)}">${s.cover?.image?.url ? `<img src="${esc(s.cover.image.url)}" alt="">` : esc(s.cover?.emoji || '✨')}<button class="icon-btn close" data-close>✕</button>
+      ${meta?.media?.photo && s.id ? `<button class="cover-redo" id="redo" title="${s.cover?.image?.url ? 'Rifai la copertina' : 'Crea la copertina'}">🎨</button>` : ''}</div>
     <div class="inner">
       <div class="dlg-who"><span class="av">${pic(c)}</span>Con <b>${esc(c.name)}</b></div>
       <h3>${esc(s.title)}</h3>
@@ -263,6 +325,7 @@ function scenarioDialog(c, s, refresh) {
         ${s.place ? `<div>📍 ${esc(s.place)}</div>` : ''}
         <div>🫂 Tra voi: <b>${RELATIONS[s.relation] || s.relation}</b></div>
         <div>🏷️ ${esc(s.category)}</div>
+        ${s.chapters?.length ? `<div>📖 Capitoli: ${s.chapters.map((t, i) => `<b>${i + 1}.</b> ${esc(t)}`).join(' · ')}</div>` : ''}
       </div>
       <div class="field"><span class="label">Intensità della storia</span>${levelPicker(c.cap, level)}</div>
       <details class="more"><summary>Cosa legge ${esc(c.name)} (in inglese, per il modello)</summary>
@@ -280,6 +343,11 @@ function scenarioDialog(c, s, refresh) {
       closeModal();
       location.hash = `#/s/${story.id}`;
     } catch (err) { fail(err); e.currentTarget.disabled = false; }
+  };
+  const redo = el.querySelector('#redo');
+  if (redo) redo.onclick = async () => {
+    redo.disabled = true;
+    try { await api(`/api/characters/${encodeURIComponent(c.id)}/scenarios/${encodeURIComponent(s.id)}/cover`, { method: 'POST' }); toast('Copertina in preparazione: arriva tra poco'); closeModal(); refresh(); } catch (err) { fail(err); redo.disabled = false; }
   };
   const del = el.querySelector('#del');
   if (del) del.onclick = async () => {
@@ -340,13 +408,15 @@ async function storyPage(id) {
   const c = story.character || { name: 'Personaggio eliminato' };
   const sid = encodeURIComponent(id);
   story.media = story.media || [];
+  story.options = story.options || {};
+  const chapters = story.scenario.chapters || [];
   current = { story, stop: null };
   view.innerHTML = `
     <div class="story">
       <div class="story-head">
         <a class="icon-btn" href="#/storie" title="Le mie storie">←</a>
         <div class="av">${pic(c)}</div>
-        <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <em id="lvl">${LEVELS[story.level]}</em></span></div>
+        <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <em id="lvl">${LEVELS[story.level]}</em><span id="chap"></span></span></div>
         <button class="icon-btn" id="menu-btn" title="Altro">⋯</button>
       </div>
       <div class="msgs" id="msgs"><div class="msgs-inner" id="list"></div></div>
@@ -355,6 +425,7 @@ async function storyPage(id) {
           <div class="suggestions" id="sugg" hidden></div>
           <div class="quick">
             <button id="cont" title="Il personaggio va avanti senza aspettarti">▶ Continua</button>
+            <button id="next" hidden></button>
             <button id="sug" title="Tre idee per la tua prossima mossa">💡 Suggerisci</button>
             <button id="photo" ${mediaInfo.photo ? 'title="Una foto di questo momento"' : `disabled title="${esc(mediaInfo.reason || 'Foto non disponibili')}"`}>📷 Foto</button>
             <button id="video" ${mediaInfo.video ? 'title="Un video di questo momento"' : `disabled title="${esc(mediaInfo.reason || 'Video non disponibili')}"`}>🎬 Video</button>
@@ -389,8 +460,9 @@ async function storyPage(id) {
       inner = `<div class="mstate"><span class="spinner"></span><span>${esc(label)}</span>${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
     }
     return `<figure class="mcard ${esc(x.status)}${vid ? ' vid' : ''}" data-media="${esc(x.id)}" data-sig="${esc(sig(x))}" style="aspect-ratio:${x.width || 3} / ${x.height || 4}">${inner}
-      <figcaption><span>${vid ? `🎬 ${x.seconds || ''}s` : '📷'}${x.level ? ` · ${PHOTO_LV[x.level]}` : ''}</span><span class="mtools">
+      <figcaption><span>${x.auto ? '✨' : ''}${vid ? `🎬 ${x.seconds || ''}s` : '📷'}${x.level ? ` · ${PHOTO_LV[x.level]}` : ''}</span><span class="mtools">
         ${x.status === 'done' && !vid && mediaInfo.video ? '<button data-mact="animate" title="Fanne un video">🎬</button>' : ''}
+        ${x.status === 'done' && vid && mediaInfo.video ? '<button data-mact="extend" title="Continua il video">⏩</button>' : ''}
         <button data-mact="info" title="Dettagli">ⓘ</button>
         <button data-mact="del" title="${done ? 'Elimina' : 'Ferma'}">${done ? '🗑' : '■'}</button></span></figcaption></figure>`;
   }
@@ -465,10 +537,40 @@ async function storyPage(id) {
       try { addMedia(await api(`/api/stories/${sid}/video`, { method: 'POST', body: { hint: el.querySelector('#hint').value, seconds, sourceId: src?.id } })); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
     };
   }
-  function showMedia(x) {
-    const el = openModal(`<div class="viewer">${x.type === 'video' ? `<video src="${esc(x.url)}" controls autoplay loop playsinline></video>` : `<img src="${esc(x.url)}" alt="">`}
-      <div class="viewer-bar"><a class="btn" href="${esc(x.url)}" download>⬇ Scarica</a><button class="btn" data-close>Chiudi</button></div></div>`);
-    el.classList.add('wide');
+  function extendDialog(x) {
+    let seconds = 5;
+    const el = openModal(`<div class="inner"><h3>⏩ Continua il video</h3>
+      <p class="sub">Un pezzo nuovo che parte da come finisce questo (ora dura ${x.seconds || '?'} secondi). Il video di prima resta.</p>
+      <textarea id="hint" maxlength="600" rows="3" placeholder="Cosa succede dopo? (facoltativo)"></textarea>
+      <div class="field-label">Quanto in più</div>
+      <div class="chips" id="dur"><button class="chip on" data-s="5">+5 secondi</button><button class="chip" data-s="10">+10 secondi</button></div>
+      <div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">⏩ Continua</button></div></div>`);
+    el.querySelector('#dur').onclick = (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      seconds = Number(b.dataset.s);
+      el.querySelectorAll('#dur .chip').forEach((y) => y.classList.toggle('on', y === b));
+    };
+    el.querySelector('#ok').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { addMedia([await api(`/api/stories/${sid}/media/${x.id}/continue`, { method: 'POST', body: { hint: el.querySelector('#hint').value, seconds } })]); closeModal(); } catch (err) { fail(err); e.target.disabled = false; }
+    };
+  }
+  function storyGallery() {
+    const done = current.story.media.filter((x) => x.status === 'done' && x.url);
+    const el = openModal(`<div class="inner"><h3>🖼 Galleria della storia</h3>
+      ${done.length ? `<div class="gallery">${done.map(galleryItem).join('')}</div>` : '<p class="sub">Ancora niente: usa 📷 Foto o 🎬 Video.</p>'}
+      <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
+    el.querySelector('.gallery')?.addEventListener('click', (e) => { const t = e.target.closest('[data-g]'); if (t) showMedia(done[Number(t.dataset.g)]); });
+  }
+  /** Capitolo in corso nella testata e pulsante «Avanti» per il successivo. */
+  function drawChapter() {
+    const i = current.story.options.chapter || 0;
+    $('#chap').textContent = chapters.length ? ` · Cap. ${i + 1}/${chapters.length}` : '';
+    $('#chap').title = chapters[i] ? `${chapters[i].title}: ${chapters[i].goal}` : '';
+    const next = chapters[i + 1];
+    $('#next').hidden = !next;
+    if (next) { $('#next').textContent = `⏭ ${next.title}`; $('#next').title = `Avanti al capitolo ${i + 2}: ${next.title}`; }
   }
   function mediaDetails(x) {
     openModal(`<div class="inner"><h3>${x.type === 'video' ? '🎬 Video' : '📷 Foto'}</h3>
@@ -479,6 +581,7 @@ async function storyPage(id) {
   }
   async function mediaAction(act, x) {
     if (act === 'animate') return videoDialog(x.id);
+    if (act === 'extend') return extendDialog(x);
     if (act === 'info') return mediaDetails(x);
     if (act === 'del') {
       if (!pending(x) && !confirm(x.type === 'video' ? 'Eliminare questo video?' : 'Eliminare questa foto?')) return;
@@ -517,6 +620,7 @@ async function storyPage(id) {
     $('#send').title = on ? 'Ferma' : 'Invia';
     $('#send').classList.toggle('stop', on);
     $('#cont').disabled = on;
+    $('#next').disabled = on;
     $('#sug').disabled = on;
     $('#photo').disabled = on || !mediaInfo.photo;
     $('#video').disabled = on || !mediaInfo.video;
@@ -573,8 +677,15 @@ async function storyPage(id) {
       current.stop = null;
       busy(false);
       // si ricarica dal server: se si è fermato a metà, lì c'è quello che è stato salvato
-      try { Object.assign(current.story, (({ messages, media }) => ({ messages, media }))(await api(`/api/stories/${sid}`))); } catch {}
+      try { Object.assign(current.story, (({ messages, media, options }) => ({ messages, media, options }))(await api(`/api/stories/${sid}`))); } catch {}
       render();
+      drawChapter();
+      pollMedia();
+      // la foto spontanea parte appena dopo la risposta: un secondo giro la trova
+      setTimeout(async () => {
+        if (current?.story !== story || current.stop) return;
+        try { const m = await api(`/api/stories/${sid}/media`); if (m.length !== current.story.media.length) { current.story.media = m; refreshMedia(); pollMedia(); } } catch {}
+      }, 1500);
     });
   }
 
@@ -591,6 +702,7 @@ async function storyPage(id) {
   input.oninput = () => { input.style.height = ''; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; };
   $('#cont').onclick = () => run(`/api/stories/${encodeURIComponent(id)}/continue`);
   $('#photo').onclick = photoDialog;
+  $('#next').onclick = () => run(`/api/stories/${sid}/chapter`);
   $('#video').onclick = () => videoDialog();
   $('#sug').onclick = async (e) => {
     const b = e.currentTarget;
@@ -658,6 +770,9 @@ async function storyPage(id) {
     if (old) { old.remove(); return; }
     $('.story').insertAdjacentHTML('beforeend', `<div class="menu">
       <button data-m="notes">📝 Cose da ricordare</button>
+      ${mediaInfo.photo ? `<button data-m="auto">${current.story.options.autoPhoto ? '✅' : '⬜'} Foto spontanee di ${esc(c.name)}</button>` : ''}
+      <button data-m="gallery">🖼 Galleria della storia</button>
+      ${current.story.options.scene ? '<button data-m="scene">🧭 Dove siete adesso</button>' : ''}
       <button data-m="level">🔥 Intensità</button>
       ${story.character ? '<button data-m="char">👤 Altri scenari con questo personaggio</button>' : ''}
       <button data-m="del" style="color:var(--err)">🗑 Elimina la storia</button></div>`);
@@ -669,6 +784,19 @@ async function storyPage(id) {
       if (!k) return;
       menu.remove();
       if (k === 'char') location.hash = `#/c/${c.id}`;
+      else if (k === 'gallery') storyGallery();
+      else if (k === 'auto') {
+        try {
+          const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { autoPhoto: !current.story.options.autoPhoto } });
+          current.story.options = r.options;
+          toast(r.options.autoPhoto ? `${c.name} ti manderà una foto quando il momento lo merita` : 'Foto spontanee spente');
+        } catch (err) { fail(err); }
+      } else if (k === 'scene') {
+        const sc = current.story.options.scene;
+        openModal(`<div class="inner"><h3>🧭 Dove siete adesso</h3><p class="sub">Quello che ${esc(c.name)} ricorda della scena (si aggiorna da solo ogni pochi messaggi, e lo usano anche le foto).</p>
+          <div class="facts">${sc.place ? `<div>📍 ${esc(sc.place)}</div>` : ''}${sc.outfit ? `<div>👗 ${esc(sc.outfit)}</div>` : ''}${sc.activity ? `<div>🎬 ${esc(sc.activity)}</div>` : ''}</div>
+          <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
+      }
       else if (k === 'notes') {
         const el = openModal(`<div class="inner"><h3>Cose da ricordare</h3><p class="sub">${esc(c.name)} le tiene sempre presenti in questa storia: nomi, fatti, promesse, come vuoi che vada.</p><textarea id="nt" style="min-height:160px" maxlength="2000">${esc(current.story.notes)}</textarea><div class="foot"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ok">Salva</button></div></div>`);
         el.querySelector('#ok').onclick = async () => {
@@ -689,6 +817,7 @@ async function storyPage(id) {
   };
 
   render();
+  drawChapter();
   pollMedia();
   // storia appena creata: il personaggio apre la scena
   if (!story.messages.length && story.character) run(`/api/stories/${encodeURIComponent(id)}/opening`);

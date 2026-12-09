@@ -4,7 +4,8 @@ import * as llm from './llm.js';
 import * as source from './source.js';
 import { profile } from './auth.js';
 import { capOf, normalizeScenario } from './scenarios.js';
-import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt } from './prompt.js';
+import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt, takePhotoTag, nextChapter, scenePrompt } from './prompt.js';
+import * as media from './media.js';
 
 /**
  * Un turno di una storia: apertura, risposta, «continua» e «rigenera». Il testo arriva a pezzi (onText)
@@ -22,11 +23,12 @@ function context(story) {
   const character = source.getCharacter(story.characterId);
   if (!character) throw httpError(410, 'Il personaggio di questa storia non c\'è più in ChatBz');
   const user = profile(source.getUser(story.ownerId));
-  return { character, system: systemPrompt({ character, scenario: story.scenario, level: story.level, user, notes: story.notes }) };
+  return { character, system: systemPrompt({ character, scenario: story.scenario, level: story.level, user, notes: story.notes, options: story.options }) };
 }
 
 /**
- * mode: 'opening' (primo messaggio), 'reply' (dopo un messaggio dell'utente), 'continue', 'regenerate'.
+ * mode: 'opening' (primo messaggio), 'reply' (dopo un messaggio dell'utente), 'continue', 'regenerate',
+ * 'chapter' (passaggio al capitolo successivo, già segnato nelle opzioni della storia).
  * Restituisce il messaggio del personaggio salvato.
  */
 export async function generate(story, mode, { onText, onWait, signal } = {}) {
@@ -41,7 +43,9 @@ export async function generate(story, mode, { onText, onWait, signal } = {}) {
       if (target?.role !== 'assistant') throw httpError(400, 'Non c\'è una risposta da rigenerare');
       history = history.slice(0, -1);
     }
-    const extra = mode === 'opening' || (mode === 'regenerate' && !history.length) ? OPENING : mode === 'continue' ? CONTINUE : null;
+    const chapter = story.scenario.chapters?.[story.options?.chapter || 0];
+    const extra = mode === 'opening' || (mode === 'regenerate' && !history.length) ? OPENING : mode === 'continue' ? CONTINUE
+      : mode === 'chapter' && chapter ? nextChapter(chapter) : null;
     const messages = buildMessages({ system, history, budget: config.historyChars, extra });
 
     let text = '';
@@ -53,17 +57,59 @@ export async function generate(story, mode, { onText, onWait, signal } = {}) {
       // interrotta dall'utente: si tiene quello che era già arrivato
       if (!signal?.aborted || !text.trim()) throw e;
     }
-    const reply = cleanReply(text, character.name);
+    const { text: reply, photo } = takePhotoTag(cleanReply(text, character.name));
     if (!reply) throw httpError(502, 'Il modello non ha scritto niente: riprova');
 
+    let saved;
     if (target) {
       const variants = target.variants.length ? target.variants : [target.content];
-      return db.setMessage(story.id, target.id, reply, { variants: [...variants, reply] });
-    }
-    return db.addMessage(story.id, 'assistant', reply);
+      saved = db.setMessage(story.id, target.id, reply, { variants: [...variants, reply] });
+    } else saved = db.addMessage(story.id, 'assistant', reply);
+    afterReply(story, saved, photo);
+    return saved;
   } finally {
     running.delete(story.id);
   }
+}
+
+/**
+ * Dopo una risposta, in sottofondo: la foto spontanea (se il personaggio l'ha chiesta con l'etichetta e la storia
+ * le permette, non due di fila) e il ricordo della scena ogni SCENE_EVERY risposte.
+ */
+const SCENE_EVERY = 3;
+function afterReply(story, message, photo) {
+  const fresh = db.getStory(story.id);
+  if (!fresh) return;
+  const replies = db.messages(story.id).filter((m) => m.role === 'assistant');
+  if (photo && fresh.options.autoPhoto) {
+    const recent = new Set(replies.slice(-3, -1).map((m) => m.id));
+    const tooSoon = db.mediaOfStory(story.id).some((m) => m.auto && recent.has(m.messageId));
+    if (!tooSoon) media.requestPhoto(fresh, { hint: photo, messageId: message.id, auto: true }).catch((e) => console.warn(`[dreamz] foto spontanea: ${e.message}`));
+  }
+  if (replies.length - (fresh.options.scene?.at || 0) >= SCENE_EVERY) refreshScene(fresh).catch((e) => console.warn(`[dreamz] ricordo della scena: ${e.message}`));
+}
+
+/**
+ * Ricordo della scena: luogo, vestiti e cosa succede, letti dagli ultimi messaggi (JSON, in inglese).
+ * Va nel prompt della storia e nelle foto, così un cambio di posto o di vestiti detto tanti messaggi fa non si perde.
+ */
+export async function refreshScene(story, { force = false } = {}) {
+  const msgs = db.messages(story.id);
+  const replies = msgs.filter((m) => m.role === 'assistant').length;
+  const prev = story.options?.scene;
+  if (!msgs.length || (!force && prev && prev.at >= replies)) return prev || null;
+  const character = source.getCharacter(story.characterId);
+  if (!character) return prev || null;
+  const text = msgs.slice(-8).map((m) => `${m.role === 'user' ? 'USER' : character.name.toUpperCase()}: ${m.content.slice(0, 1500)}`).join('\n\n');
+  const out = await llm.withGpu('ricordo della scena', () => llm.complete({
+    model: modelOf(story.ownerId), format: 'json', options: { temperature: 0.2 },
+    messages: [{ role: 'system', content: scenePrompt({ character, previous: prev && { place: prev.place, outfit: prev.outfit, activity: prev.activity } }) }, { role: 'user', content: text }],
+  }), { priority: 'low' });
+  const j = llm.parseJson(out) || {};
+  const clip = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const scene = { place: clip(j.place) || prev?.place || '', outfit: clip(j.outfit) || prev?.outfit || '', activity: clip(j.activity) || prev?.activity || '', at: replies };
+  db.setOptions(story.id, { scene });
+  return scene;
 }
 
 /** Sceglie quale versione di una risposta rigenerata tenere (frecce ‹ ›). */

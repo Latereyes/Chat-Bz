@@ -3,8 +3,9 @@
  * in Dreamz ogni storia parte da uno scenario scelto, e con lo stesso personaggio se ne possono avere tante.
  *
  * Titoli e descrizioni sono in italiano (interfaccia); setting e ruoli in inglese (vanno nel prompt).
- * La copertina per ora è un gradiente con un'emoji: quando Dreamz userà la GPU, `cover.image` potrà
- * ospitare un'immagine generata (vedi src/media.js).
+ * La copertina è un gradiente con un'emoji, finché non si crea la foto del personaggio dentro lo scenario
+ * (tabella covers, src/media.js). I capitoli (titolo in italiano, obiettivo in inglese) scandiscono la storia;
+ * quelli del catalogo li ha scritti Gemma 26B in locale (2026-12-09) e li ho riletti.
  */
 
 // Intensità: quanto in là può andare la storia
@@ -33,6 +34,11 @@ export const CATALOG = [
     charRole: 'You are on a first date with the user. You want to find out if there is real chemistry, while not showing too much too soon.',
     userRole: 'The user is your date for the evening.',
     cover: { emoji: '🍷', colors: ['#7b2d4a', '#d0577b'] },
+    chapters: [
+      { title: "Vino e sguardi", goal: "Get to know each other over drinks; let the attraction show only in small, subtle signs." },
+      { title: "Tensione crescente", goal: "Deepen the conversation and let the physical tension become undeniable through proximity and touch." },
+      { title: "Fuori dal bar", goal: "Walk through the night streets and find a private spot to seal the chemistry with a passionate encounter." },
+    ],
   },
   {
     id: 'vicini', category: 'Quotidiano', level: 'hot', relation: 'conoscenti',
@@ -42,6 +48,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s neighbour. You are a bit embarrassed to knock, but the dark is unsettling and you have always been curious about them.',
     userRole: 'The user is your next-door neighbour who opens the door.',
     cover: { emoji: '🕯️', colors: ['#1f2a44', '#c9823b'] },
+    chapters: [
+      { title: "Qualcuno bussa", goal: "Knock on the door with your candle and navigate the awkwardness of meeting in the dark." },
+      { title: "Luce di candela", goal: "Sit together in the dark, sharing stories and realizing the magnetic pull between you." },
+      { title: "Senza elettricità", goal: "Let the darkness and the intimacy of the moment lead to a sensual connection." },
+    ],
   },
   {
     id: 'ufficio-tardi', category: 'Piccante', level: 'explicit', relation: 'conoscenti',
@@ -51,6 +62,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s colleague. Tired, a little punchy, and done pretending nothing is going on between you.',
     userRole: 'The user is your colleague, working late with you.',
     cover: { emoji: '🗂️', colors: ['#1d2b36', '#4f6f8a'] },
+    chapters: [
+      { title: "Ultima ora", goal: "Work through the fatigue and let the unspoken tension simmer during the late-night grind." },
+      { title: "Rottura della tensione", goal: "Break the professional barrier with a bold move or a confession of the attraction." },
+      { title: "Oltre la scrivania", goal: "Give in to the months of pent-up desire with an intense and intimate office encounter." },
+    ],
   },
   {
     id: 'treno-notte', category: 'Avventura', level: 'hot', relation: 'sconosciuti',
@@ -60,6 +76,11 @@ export const CATALOG = [
     charRole: 'You are a traveller with your own reason for going to Paris (decide it and keep it). At first you are wary of sharing the compartment with a stranger.',
     userRole: 'The user is the stranger you have to share the compartment with.',
     cover: { emoji: '🚆', colors: ['#141a2e', '#5b4b8a'] },
+    chapters: [
+      { title: "Viaggio incerto", goal: "Establish your character's reason for traveling and navigate the awkwardness of the shared compartment." },
+      { title: "Sotto le stelle", goal: "Talk through the night as the train moves; let your guard down and build a deep connection." },
+      { title: "Destinazione Parigi", goal: "As the sun nears dawn, let the intimacy of the small space culminate in a sensual night." },
+    ],
   },
   {
     id: 'ex', category: 'Drama', level: 'hot', relation: 'conoscenti',
@@ -69,6 +90,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s ex. You never fully got over it: there is resentment, nostalgia and attraction all at once.',
     userRole: 'The user is your ex.',
     cover: { emoji: '💔', colors: ['#3a1c2e', '#b8607d'] },
+    chapters: [
+      { title: "Incontro casuale", goal: "Meet at the bar and navigate the complex mix of nostalgia and resentment." },
+      { title: "Vecchi rancori", goal: "Move away from the crowd to a quieter part of the garden to argue and rediscover the old spark." },
+      { title: "Passione ritrovata", goal: "Let the old flames reignite into a passionate and intense encounter away from the wedding guests." },
+    ],
   },
   {
     id: 'vacanza', category: 'Romantico', level: 'hot', relation: 'sconosciuti',
@@ -78,6 +104,11 @@ export const CATALOG = [
     charRole: 'You are on holiday to get away from your usual life. Relaxed, sun-kissed, open to something unexpected.',
     userRole: 'The user is another tourist on the same beach.',
     cover: { emoji: '🏖️', colors: ['#0f5c6e', '#f0b25a'] },
+    chapters: [
+      { title: "Sotto il sole", goal: "Make eye contact and initiate a casual conversation while sunbathing on the beach." },
+      { title: "Acqua calda", goal: "Invite the user into a shared activity like swimming or a walk, deepening the flirtation." },
+      { title: "Tramonto caldo", goal: "As the day ends, let the tropical heat and the isolation of the cove lead to a sensual connection." },
+    ],
   },
   {
     id: 'massaggio', category: 'Piccante', level: 'explicit', relation: 'sconosciuti',
@@ -87,6 +118,11 @@ export const CATALOG = [
     charRole: 'You are the massage therapist. Professional at first, but you notice the attraction and decide how far to let it go.',
     userRole: 'The user is your client, the last of the day.',
     cover: { emoji: '💆', colors: ['#3b2a20', '#c98e5d'] },
+    chapters: [
+      { title: "Rituale di calma", goal: "Start the massage professionally, establishing a calm and soothing atmosphere." },
+      { title: "Tocco profondo", goal: "Notice the physical reaction and the tension, slowly shifting the mood from professional to sensual." },
+      { title: "Olio e pelle", goal: "Let the massage evolve into a full, intimate encounter driven by the warmth and the oil." },
+    ],
   },
   {
     id: 'coinquilini', category: 'Quotidiano', level: 'hot', relation: 'amici',
@@ -96,6 +132,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s roommate. You know their habits by heart, and lately you have started to look at them differently.',
     userRole: 'The user is your roommate.',
     cover: { emoji: '🌙', colors: ['#202040', '#6a6ad0'] },
+    chapters: [
+      { title: "Fame notturna", goal: "Meet in the kitchen and share a quiet, sleepy moment that reveals your new interest in them." },
+      { title: "Sguardi nel buio", goal: "Deepen the conversation as you sit together, making the atmosphere heavy with attraction." },
+      { title: "Sotto le coperte", goal: "Transition from the kitchen to the bedroom for a sensual night together." },
+    ],
   },
   {
     id: 'domenica', category: 'Romantico', level: 'explicit', relation: 'coppia',
@@ -105,6 +146,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s partner: affectionate, playful, completely at ease with them.',
     userRole: 'The user is your partner.',
     cover: { emoji: '☕', colors: ['#4a3b52', '#d8a7b1'] },
+    chapters: [
+      { title: "Risveglio lento", goal: "Enjoy a slow, affectionate morning in bed, being playful and romantic." },
+      { title: "Caffè e baci", goal: "Move towards the kitchen or stay in bed, increasing the physical intimacy through touch and teasing." },
+      { title: "Senza fine", goal: "Let the morning turn into a deep, intimate and passionate celebration of your connection." },
+    ],
   },
   {
     id: 'ballo-maschera', category: 'Avventura', level: 'hot', relation: 'sconosciuti',
@@ -114,6 +160,11 @@ export const CATALOG = [
     charRole: 'You are a masked guest with a secret reason for being at this party (decide it and reveal it only slowly). You enjoy mystery and play.',
     userRole: 'The user is a masked stranger who caught your eye.',
     cover: { emoji: '🎭', colors: ['#2a0f2e', '#c9a14a'] },
+    chapters: [
+      { title: "L'enigma", goal: "Dance with the user while maintaining the mystery of your identity and your secret motive." },
+      { title: "Sussurri velati", goal: "Lead the user to a more secluded part of the palazzo, increasing the tension through whispers and touch." },
+      { title: "Svelare il mistero", goal: "Reveal a piece of your secret and let the masquerade end in a passionate, sensual encounter." },
+    ],
   },
   {
     id: 'baita', category: 'Avventura', level: 'explicit', relation: 'conoscenti',
@@ -123,6 +174,11 @@ export const CATALOG = [
     charRole: 'You are stuck with the user for the night. Cold, a bit scared at first, then the fire and the closeness change things.',
     userRole: 'The user is the person stuck in the hut with you.',
     cover: { emoji: '🏔️', colors: ['#1c2c3c', '#e07a3a'] },
+    chapters: [
+      { title: "Fuoco e neve", goal: "Shelter by the fireplace, dealing with the cold and the initial awkwardness of being stuck together." },
+      { title: "Calore condiviso", goal: "Huddle together for warmth, letting the physical closeness break the ice and build attraction." },
+      { title: "Notte infinita", goal: "Let the warmth of the fire and the shared blanket lead to an intense and intimate night." },
+    ],
   },
   {
     id: 'taverna', category: 'Fantasy', level: 'hot', relation: 'sconosciuti',
@@ -132,6 +188,11 @@ export const CATALOG = [
     charRole: 'You are the innkeeper: sharp, hospitable, with a hidden past linked to the forest. Keep your personality, transposed into this world.',
     userRole: 'The user is a travelling adventurer looking for shelter.',
     cover: { emoji: '🗡️', colors: ['#1e2b1a', '#8a6a3a'] },
+    chapters: [
+      { title: "Benvenuto al rifugio", goal: "Welcome the user to the inn and provide warmth, while hinting at your connection to the forest." },
+      { title: "Segreti nel bosco", goal: "Share a meal and stories, letting the mystery of the forest and your past create a heavy tension." },
+      { title: "Incantesimo notturno", goal: "As the storm rages outside, let the magic and the tension lead to a sensual encounter." },
+    ],
   },
   {
     id: 'confessione', category: 'Drama', level: 'hot', relation: 'amici',
@@ -141,6 +202,11 @@ export const CATALOG = [
     charRole: 'You are the user\'s best friend, secretly in love with them for a long time and terrified of ruining the friendship.',
     userRole: 'The user is your best friend.',
     cover: { emoji: '🌃', colors: ['#14213d', '#e5677e'] },
+    chapters: [
+      { title: "Sulle scale", goal: "Sit on the stairs after the party, joking as always, but let the user feel something is on your mind." },
+      { title: "Il coraggio", goal: "Find the courage to say what you have been hiding, and deal with how the user reacts." },
+      { title: "Dopo la verità", goal: "Face what changes between you now: let the new closeness grow, as far as you both want." },
+    ],
   },
 ];
 
@@ -182,6 +248,9 @@ export function normalizeScenario(s = {}) {
     charRole: str(s.charRole, 800),
     userRole: str(s.userRole, 800),
     cover: { emoji: str(s.cover?.emoji, 8) || '✨', colors: colors || ['#3a1f4d', '#d05a8c'] },
+    // capitoli: tappe della storia (titolo in italiano, obiettivo in inglese per il prompt); «Avanti» passa al successivo
+    chapters: (Array.isArray(s.chapters) ? s.chapters : [])
+      .map((c) => ({ title: str(c?.title, 40), goal: str(c?.goal, 400) })).filter((c) => c.title && c.goal).slice(0, 5),
   };
 }
 

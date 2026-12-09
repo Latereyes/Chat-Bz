@@ -65,12 +65,34 @@ db.exec(`
   );
 `);
 
+// Colonne aggiunte dopo: options (foto spontanee, capitolo, ricordo della scena)
+if (!db.prepare('PRAGMA table_info(stories)').all().some((c) => c.name === 'options')) {
+  db.exec("ALTER TABLE stories ADD COLUMN options TEXT NOT NULL DEFAULT '{}'");
+}
+// Copertine degli scenari: una foto per personaggio e scenario, fatta una volta e riusata
+db.exec(`CREATE TABLE IF NOT EXISTS covers (
+  owner_id     TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  scenario_id  TEXT NOT NULL,
+  data         TEXT NOT NULL,           -- JSON: stato, file, prompt, errore
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (owner_id, character_id, scenario_id)
+)`);
+
 const q = {
   insertStory: db.prepare('INSERT INTO stories (id, owner_id, character_id, scenario, level, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
   story: db.prepare('SELECT * FROM stories WHERE id = ?'),
   storiesOwner: db.prepare('SELECT * FROM stories WHERE owner_id = ? ORDER BY updated_at DESC'),
   touchStory: db.prepare('UPDATE stories SET updated_at = ? WHERE id = ?'),
   updateStory: db.prepare('UPDATE stories SET notes = ?, level = ?, updated_at = ? WHERE id = ?'),
+  setOptions: db.prepare('UPDATE stories SET options = ? WHERE id = ?'),
+  cover: db.prepare('SELECT * FROM covers WHERE owner_id = ? AND character_id = ? AND scenario_id = ?'),
+  coversOf: db.prepare('SELECT * FROM covers WHERE owner_id = ? AND character_id = ?'),
+  putCover: db.prepare(`INSERT INTO covers (owner_id, character_id, scenario_id, data, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(owner_id, character_id, scenario_id) DO UPDATE SET data = excluded.data`),
+  deleteCover: db.prepare('DELETE FROM covers WHERE owner_id = ? AND character_id = ? AND scenario_id = ?'),
+  mediaOfCharacter: db.prepare(`SELECT m.* FROM story_media m JOIN stories s ON s.id = m.story_id
+    WHERE s.owner_id = ? AND s.character_id = ? AND json_extract(m.data, '$.status') = 'done' ORDER BY m.created_at DESC`),
   deleteStory: db.prepare('DELETE FROM stories WHERE id = ?'),
   messages: db.prepare('SELECT * FROM story_messages WHERE story_id = ? ORDER BY seq'),
   lastMessage: db.prepare('SELECT * FROM story_messages WHERE story_id = ? ORDER BY seq DESC LIMIT 1'),
@@ -100,8 +122,16 @@ const json = (s, fallback) => { try { return JSON.parse(s); } catch { return fal
 // ---- Storie ----
 const story = (r) => r && ({
   id: r.id, ownerId: r.owner_id, characterId: r.character_id, scenario: json(r.scenario, {}), level: r.level,
-  notes: r.notes, createdAt: r.created_at, updatedAt: r.updated_at,
+  notes: r.notes, options: json(r.options, {}), createdAt: r.created_at, updatedAt: r.updated_at,
 });
+/** Cambia alcune opzioni della storia (le altre restano). */
+export function setOptions(id, patch) {
+  const s = getStory(id);
+  if (!s) return null;
+  const next = { ...s.options, ...patch };
+  q.setOptions.run(JSON.stringify(next), id);
+  return next;
+}
 
 export function createStory(ownerId, characterId, scenario, level) {
   const now = Date.now();
@@ -171,6 +201,17 @@ export function mediaFrom(storyId, messageId) {
   return r ? q.mediaFrom.all(storyId, r.seq).map(media) : [];
 }
 export const unfinishedMedia = () => q.unfinished.all().map(media);
+export const mediaOfCharacter = (ownerId, characterId) => q.mediaOfCharacter.all(ownerId, characterId).map(media);
+
+// ---- Copertine ----
+const cover = (r) => r && ({ ...json(r.data, {}), ownerId: r.owner_id, characterId: r.character_id, scenarioId: r.scenario_id, createdAt: r.created_at });
+export const getCover = (ownerId, characterId, scenarioId) => cover(q.cover.get(ownerId, characterId, String(scenarioId || '')));
+export const coversOf = (ownerId, characterId) => q.coversOf.all(ownerId, characterId).map(cover);
+export function putCover(ownerId, characterId, scenarioId, data) {
+  q.putCover.run(ownerId, characterId, scenarioId, JSON.stringify(data), Date.now());
+  return getCover(ownerId, characterId, scenarioId);
+}
+export const deleteCover = (ownerId, characterId, scenarioId) => q.deleteCover.run(ownerId, characterId, scenarioId);
 
 // ---- Scenari creati ----
 const scenario = (r) => r && ({ ...normalizeScenario(json(r.data, {})), id: r.id, source: r.source, characterId: r.character_id, ownerId: r.owner_id });

@@ -275,6 +275,25 @@ body.in-story main { max-width: none; padding: 0; }
 .panel p:last-child { margin-bottom: 0; }
 
 /* ---- Telefono ---- */
+/* ---- Copertine degli scenari (foto del personaggio dentro lo scenario) ---- */
+.scn.has-img .cover { height: 190px; }
+.scn .cover img, .dialog > .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
+.scn.has-img .cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgba(0, 0, 0, .55)); }
+.scn .cover .badges { z-index: 1; }
+.dialog > .cover.has-img { height: 260px; }
+.cover-wait { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .35); z-index: 1; }
+.cover-redo { position: absolute; left: 12px; top: 12px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .45); font-size: 17px; z-index: 1; }
+.h2-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.btn.small { min-height: 36px; padding: 0 14px; font-size: 13.5px; }
+h2 .count { font-size: 14px; color: var(--faint); font-weight: 500; margin-left: 4px; }
+
+/* ---- Galleria: foto e video delle storie ---- */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.g-item { position: relative; aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--border); }
+.g-item img, .g-item video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.g-item .play { position: absolute; left: 8px; bottom: 8px; font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(0, 0, 0, .55); color: #fff; }
+.viewer-t { margin-right: auto; align-self: center; color: var(--muted); font-size: 13.5px; }
+
 /* ---- Foto e video nella storia: schede sotto il messaggio del personaggio ---- */
 .media { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mcard { position: relative; margin: 0; width: 220px; max-width: 100%; border-radius: 16px; overflow: hidden; background: var(--bg-card); border: 1px solid var(--border); cursor: pointer; }
@@ -362,6 +381,9 @@ pre.prompt { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 
   .msg .mav { display: none; }
   .bubble { font-size: 15px; padding: 11px 14px; }
   .mcard { width: min(62vw, 240px); }
+  .scn.has-img .cover { height: auto; }
+  .gallery { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .g-item { border-radius: 10px; }
   .mcard .mtools button { width: 34px; height: 34px; }
   .dialog.wide { border-radius: 0; max-height: 100dvh; }
   .viewer img, .viewer video { max-height: calc(100dvh - 70px); }

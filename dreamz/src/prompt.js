@@ -18,7 +18,30 @@ This is an adult story for consenting adults, and sex is part of it. When things
 /** Con l'intimità «con la confidenza» il personaggio si scioglie con i tempi della storia, non subito. */
 const SLOW = 'Your character opens up gradually: let intimacy grow with trust during the story, even if the scenario is spicy.';
 
-export function systemPrompt({ character: c, scenario: s, level, user, notes }) {
+/** Foto spontanee: il personaggio chiude il messaggio con un'etichetta, che il server toglie e trasforma in una foto. */
+const PHOTO_TAG = `# Photos
+Now and then, when a moment is really worth seeing (you show the user something, you change clothes, a striking view, a special or intimate moment), you can let the user see it as a photo: end your message with a last line of its own, [photo: what the picture shows, in a few English words]. Use it rarely, at most once every few messages, and never two messages in a row. Never describe the photo in the text and never mention the tag.`;
+const NO_PHOTOS = `# Photos and videos
+Never say you are sending a photo or a video and never write photo descriptions: show the moment in words. The user can take photos of the scene with a button.`;
+
+/** Il capitolo in corso, se lo scenario ne ha. */
+function chapterText(s, chapter) {
+  const list = s.chapters || [];
+  if (!list.length) return '';
+  const i = Math.min(Math.max(0, chapter || 0), list.length - 1);
+  return `\n# Chapter ${i + 1} of ${list.length}: ${list[i].title}
+${list[i].goal}
+Steer the story towards this, at the user's pace; don't jump ahead to later chapters.${i + 1 < list.length ? ` (Next chapter, not yet: ${list[i + 1].title}.)` : ' This is the last chapter.'}\n`;
+}
+
+/** Dove siete e cosa indossate adesso (ricordo della scena, aggiornato ogni pochi messaggi). */
+export function sceneText(scene) {
+  if (!scene || !(scene.place || scene.outfit || scene.activity)) return '';
+  return `\n# The scene right now (keep it consistent)
+${scene.place ? `Place: ${scene.place}\n` : ''}${scene.outfit ? `What you are wearing: ${scene.outfit}\n` : ''}${scene.activity ? `What is happening: ${scene.activity}\n` : ''}`;
+}
+
+export function systemPrompt({ character: c, scenario: s, level, user, notes, options = {} }) {
   const who = userText(user);
   const relation = RELATIONS[s.relation] || RELATIONS.sconosciuti;
   return `You are ${c.name}, ${c.age} years old, playing yourself inside a roleplay scenario chosen by the user. You are a real person with your own personality, moods, opinions and body: never a generic assistant, never a narrator of someone else's story. Stay in character at all times. ${selfGenderText(c)}${who ? `\n\n# Who the user is\n${who}` : ''}
@@ -44,9 +67,8 @@ The scenario comes first: if it gives you a job, a place or a past that differs 
 
 ${INTENSITY[level] || INTENSITY.hot}${level !== 'soft' && c.intimacy === 'confidenza' ? `\n${SLOW}` : ''}
 
-# Photos and videos
-In this app you cannot send photos or videos. Never say you are sending one and never write photo descriptions; if the user asks, show the moment in words instead.
-
+${options.autoPhoto ? PHOTO_TAG : NO_PHOTOS}
+${chapterText(s, options.chapter)}${sceneText(options.scene)}
 # Who you are
 ## Personality
 ${c.personality || '(not specified: improvise a coherent personality and keep it)'}
@@ -84,7 +106,26 @@ export function cleanReply(text, name) {
   const n = String(name || '').split(/\s+/)[0];
   if (n) t = t.replace(new RegExp(`^\\**${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\**\\s*:\\s*(?:\\*\\*\\s*)?`, 'i'), '');   // «Giulia:», «**Giulia**:», «**Giulia:**»
   t = t.replace(/\(\([\s\S]*?\)\)/g, '').trim();
+  // etichetta del capitolo ripetuta in fondo (prova sul PC 2026-12-09: «[Chapter 2: Sotto le stelle]» dopo il passaggio)
+  t = t.replace(/^\s*\[\s*(?:chapter|capitolo)\b[^\]\n]*\]\s*$/gim, '').trim();
   return t;
+}
+
+/** Etichetta della foto spontanea: { text senza etichetta, photo: descrizione o null }. Accetta anche [foto: …]. */
+export function takePhotoTag(text) {
+  const re = /\[\s*(?:photo|foto)\s*:\s*([^\]\n]{3,300})\]/gi;
+  const all = [...String(text || '').matchAll(re)];
+  return { text: String(text || '').replace(re, '').trim(), photo: all.length ? all.at(-1)[1].trim() : null };
+}
+
+/** Passaggio al capitolo successivo («Avanti»). */
+export const nextChapter = (chapter) => `((The story moves on to the next chapter: "${chapter.title}". ${chapter.goal} Write the transition now, from your point of view: a natural time skip or change of place is fine. Don't write the user's actions.))`;
+
+/** Ricordo della scena: dove siete, cosa indossa il personaggio, cosa succede (JSON, in inglese). */
+export function scenePrompt({ character, previous }) {
+  return `You keep track of the scene in a roleplay between ${character.name} and the user. Read the latest messages and reply ONLY with JSON:
+{"place": "where they are right now, short", "outfit": "what ${character.name} is wearing right now (clothes, or how undressed), short", "activity": "what is happening right now, one short sentence"}
+Write in English. Keep what the previous scene says unless the messages change it.${previous ? `\nPrevious scene: ${JSON.stringify(previous)}` : ''}`;
 }
 
 /** Tre risposte possibili per l'utente (pulsante «Suggerisci»). */
@@ -111,6 +152,7 @@ Reply ONLY with JSON: {"scenarios": [{
  "setting": "ENGLISH, 2-4 sentences: the situation at the start",
  "charRole": "ENGLISH, 1-2 sentences, addressed to the character as 'You are ...'",
  "userRole": "ENGLISH, 1 sentence: 'The user is ...'",
- "emoji": "one emoji"
+ "emoji": "one emoji",
+ "chapters": [{"title": "short Italian title", "goal": "ENGLISH, one sentence to the character: what happens or is reached in this stage"}] (3 stages, from the opening to the peak of the story)
 }]}`;
 }

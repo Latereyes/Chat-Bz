@@ -80,18 +80,19 @@ app.get('/api/characters', wrap(async (req, res) => {
   res.json(source.listCharacters(req.user.id).map((c) => ({ ...publicCharacter(c), stories: counts.get(c.id) || 0 })));
 }));
 
-const publicScenario = (s, character) => ({
+const publicScenario = (s, character, covers = {}) => ({
   id: s.id, source: s.source || 'builtin', title: s.title, tagline: s.tagline, category: s.category, place: s.place,
-  level: effectiveLevel(s.level, character), relation: s.relation, cover: s.cover,
-  setting: s.setting, charRole: s.charRole, userRole: s.userRole,
+  level: effectiveLevel(s.level, character), relation: s.relation, cover: { ...s.cover, ...(covers[s.id] ? { image: covers[s.id] } : {}) },
+  setting: s.setting, charRole: s.charRole, userRole: s.userRole, chapters: (s.chapters || []).map((c) => c.title),
 });
 
 app.get('/api/characters/:id', wrap(async (req, res) => {
   const c = ownCharacter(req);
   const mine = db.scenariosFor(req.user.id, c.id);
+  const covers = media.coversOf(req.user.id, c.id);
   res.json({
     character: publicCharacter(c, { full: true }),
-    scenarios: [...mine, ...forCharacter(c)].map((s) => publicScenario(s, c)),
+    scenarios: [...mine, ...forCharacter(c)].map((s) => publicScenario(s, c, covers)),
     stories: db.listStories(req.user.id).filter((s) => s.characterId === c.id).map(storySummary),
   });
 }));
@@ -101,6 +102,37 @@ app.post('/api/characters/:id/scenarios/invent', wrap(async (req, res) => {
   const c = ownCharacter(req);
   const made = await stories.inventScenarios(req.user.id, c);
   res.json(made.map((s) => publicScenario(s, c)));
+}));
+
+/** Scenario del personaggio (del catalogo o tuo), per le copertine. */
+function scenarioOf(req, c, id) {
+  const s = getBuiltin(id) || db.getScenario(id);
+  if (!s || (s.ownerId && s.ownerId !== req.user.id) || (s.characterId && s.characterId !== c.id)) throw httpError(404, 'Scenario non trovato');
+  return { ...s, id };
+}
+
+/** Copertina di uno scenario (nuova, o rifatta). */
+app.post('/api/characters/:id/scenarios/:sid/cover', wrap(async (req, res) => {
+  const c = ownCharacter(req);
+  res.json(await media.requestCover(req.user.id, c, scenarioOf(req, c, req.params.sid)));
+}));
+
+/** Copertine per tutti gli scenari del personaggio che non ne hanno ancora una (vanno in fila, una alla volta). */
+app.post('/api/characters/:id/covers', wrap(async (req, res) => {
+  const c = ownCharacter(req);
+  const have = media.coversOf(req.user.id, c.id);
+  const todo = [...db.scenariosFor(req.user.id, c.id), ...forCharacter(c)].filter((s) => !have[s.id] || have[s.id].status === 'error');
+  for (const s of todo) await media.requestCover(req.user.id, c, s);
+  res.json({ started: todo.length, covers: media.coversOf(req.user.id, c.id) });
+}));
+
+app.get('/api/characters/:id/covers', wrap(async (req, res) => res.json(media.coversOf(req.user.id, ownCharacter(req).id))));
+
+/** Galleria: foto e video riusciti di tutte le tue storie con il personaggio. */
+app.get('/api/characters/:id/media', wrap(async (req, res) => {
+  const c = ownCharacter(req);
+  const titles = new Map(db.listStories(req.user.id).filter((s) => s.characterId === c.id).map((s) => [s.id, s.scenario.title]));
+  res.json(media.characterMedia(req.user.id, c.id).map((m) => ({ ...m, storyTitle: titles.get(m.storyId) || '' })));
 }));
 
 // ---- Scenari scritti dall'utente ----
@@ -164,18 +196,22 @@ app.post('/api/stories', wrap(async (req, res) => {
 app.get('/api/stories/:id', wrap(async (req, res) => {
   const s = ownStory(req);
   const c = source.getCharacter(s.characterId);
-  res.json({ ...storySummary(s), notes: s.notes, scenario: s.scenario, character: c ? publicCharacter(c, { full: true }) : null, cap: c ? capOf(c) : 'soft', messages: db.messages(s.id), media: media.listMedia(s.id) });
+  res.json({ ...storySummary(s), notes: s.notes, options: publicOptions(s), scenario: s.scenario, character: c ? publicCharacter(c, { full: true }) : null, cap: c ? capOf(c) : 'soft', messages: db.messages(s.id), media: media.listMedia(s.id) });
 }));
+
+/** Opzioni della storia che vede il browser (il ricordo della scena solo da leggere). */
+const publicOptions = (s) => ({ autoPhoto: !!s.options?.autoPhoto, chapter: s.options?.chapter || 0, scene: s.options?.scene || null });
 
 app.patch('/api/stories/:id', wrap(async (req, res) => {
   const s = ownStory(req);
   const c = source.getCharacter(s.characterId);
-  const { notes, level } = req.body || {};
+  const { notes, level, autoPhoto } = req.body || {};
+  if (autoPhoto !== undefined) db.setOptions(s.id, { autoPhoto: !!autoPhoto });
   const next = db.updateStory(s, {
     notes: notes !== undefined ? String(notes).trim().slice(0, 2000) : undefined,
     level: level !== undefined ? effectiveLevel(level, c) : undefined,
   });
-  res.json({ notes: next.notes, level: next.level });
+  res.json({ notes: next.notes, level: next.level, options: publicOptions(next) });
 }));
 
 app.delete('/api/stories/:id', wrap(async (req, res) => {
@@ -227,6 +263,17 @@ app.post('/api/stories/:id/opening', wrap(async (req, res) => {
 app.post('/api/stories/:id/continue', wrap(async (req, res) => streamTurn(req, res, ownStory(req), 'continue')));
 app.post('/api/stories/:id/regenerate', wrap(async (req, res) => streamTurn(req, res, ownStory(req), 'regenerate')));
 
+/** «Avanti»: passa al capitolo successivo dello scenario e il personaggio scrive il passaggio. */
+app.post('/api/stories/:id/chapter', wrap(async (req, res) => {
+  const s = ownStory(req);
+  const n = s.scenario.chapters?.length || 0;
+  const next = (s.options?.chapter || 0) + 1;
+  if (next >= n) throw httpError(400, n ? 'Sei già all\'ultimo capitolo' : 'Questo scenario non ha capitoli');
+  if (stories.isRunning(s.id)) throw httpError(409, 'Sta già scrivendo: aspetta la risposta');
+  db.setOptions(s.id, { chapter: next });
+  await streamTurn(req, res, db.getStory(s.id), 'chapter');
+}));
+
 app.post('/api/stories/:id/suggest', wrap(async (req, res) => res.json({ replies: await stories.suggest(ownStory(req)) })));
 
 app.put('/api/stories/:id/messages/:mid', wrap(async (req, res) => {
@@ -259,6 +306,10 @@ app.post('/api/stories/:id/photo', wrap(async (req, res) => {
 app.post('/api/stories/:id/video', wrap(async (req, res) => {
   const { hint, seconds, sourceId } = req.body || {};
   res.json(await media.requestVideo(ownStory(req), { hint: String(hint || ''), seconds, sourceId }));
+}));
+app.post('/api/stories/:id/media/:mid/continue', wrap(async (req, res) => {
+  const { hint, seconds } = req.body || {};
+  res.json(await media.requestContinue(ownStory(req), req.params.mid, { hint: String(hint || ''), seconds: Number(seconds) || 5 }));
 }));
 app.get('/api/stories/:id/media', wrap(async (req, res) => res.json(media.listMedia(ownStory(req).id))));
 app.delete('/api/stories/:id/media/:mid', wrap(async (req, res) => res.json(await media.removeMedia(ownStory(req), req.params.mid))));
