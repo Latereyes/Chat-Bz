@@ -339,7 +339,7 @@ test('inquadrature: lei sola, mai chi guarda, e senza scelta tutto come in ChatB
   const base = { card: { name: 'Giulia', gender: 'donna', age: 30, look: 'brown hair' }, state: { scene: { presence: 'together' } }, media: { description: 'x', width: 768, height: 1024 }, level: 'neutral' };
   const wide = photoRequest({ ...base, shot: SHOTS.wide.text });
   assert.match(wide, /wide shot/);
-  assert.match(wide, /the viewer never appears/);
+  assert.match(wide, /his face is never visible/);
   assert.doesNotMatch(wide, /taken a moment ago with a phone/);
   assert.match(photoRequest(base), /taken a moment ago with a phone/);
   const { withLead } = await import('../src/media.js');
@@ -359,8 +359,8 @@ test('foto: baci con una persona sola dal tuo sguardo; inquadrature in esplicito
   assert.equal(touchMoment('le mani sul bacino'), false);
   assert.equal(touchMoment('ciao', 'She hugs you tight'), true);
   assert.match(shotText('angle', 'neutral'), /never a second woman/);
-  assert.match(shotText('angle', 'explicit'), /parts of his body really in frame/);
-  assert.doesNotMatch(shotText('angle', 'explicit'), /the viewer never appears/);
+  assert.match(shotText('angle', 'explicit'), /parts of his body that fit the shot/);
+  assert.match(shotText('angle', 'explicit'), /his face is never visible/);
   assert.equal(shotText(null, 'explicit'), '');
   assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'by the tavern fireplace', outfit: 'silk blouse, open' }), false);
   assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'her bedroom upstairs', outfit: 'a silk blouse' }), true);

@@ -111,12 +111,12 @@ const clip = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // ---- Foto ----
 /**
- * Inquadrature di Dreamz (Andrea, 2026-12-09): sempre lei sola, tu mai in foto (al massimo le tue mani nel tuo sguardo),
+ * Inquadrature di Dreamz (Andrea, 2026-12-09): lei al centro; tu puoi entrare con una parte del corpo ma mai con il viso,
  * ma più varietà delle foto da chat di ChatBz, che erano quasi sempre selfie o primi piani dal telefono.
  */
 // prova sul PC 2026-12-09: con la sola regola Gemma scriveva «wide» ma descriveva lo stesso mezzo busto; ora la regola
 // chiede l'inquadratura nella prima frase e il server mette comunque in testa al prompt le parole dell'inquadratura (lead)
-const ALONE = 'Only she is in the photo: the viewer never appears (at most their hands, in a first-person shot), no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
+const ALONE = 'She is the subject of the photo. The viewer may appear only in part (a hand, an arm, a shoulder, his back or chest at the edge of the frame), and his face is never visible: cropped out, turned away or out of frame. No other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
 export const SHOTS = {
   pov: { label: 'Il tuo sguardo', lead: ['first-person view, close up', 'first-person view, waist up'],
     text: `Point of view: the viewer's own eyes, close, as if right in front of her (face and shoulders, or waist up); she reacts to the viewer. ${ALONE}` },
@@ -130,17 +130,17 @@ export const SHOTS = {
     text: `Framing: taken by the viewer from an unusual angle (from low down, from above, through a doorway, past an object in the foreground), medium or full shot. ${ALONE}` },
 };
 // in esplicito chi guarda è il partner: qualche parte del suo corpo entra per forza nell'inquadratura (mani, busto, pene)
-const ALONE_X = "She is the only person fully in the photo: the viewer (her partner) appears only through the parts of his body really in frame from his eyes (hands, torso, legs, penis), never his face or his whole figure; no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it.";
+const ALONE_X = "She is the only person fully in the photo: the viewer (her partner) may appear with the parts of his body that fit the shot (hands, arms, torso, legs, penis), but his face is never visible: cropped out, turned away or hidden; no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it.";
 /** Regola dell'inquadratura per il filtro della foto. */
 export const shotText = (shot, level) => (SHOTS[shot] ? (level === 'explicit' ? SHOTS[shot].text.replace(ALONE, ALONE_X) : SHOTS[shot].text) : '');
 
 /**
  * Baci e abbracci: con una persona sola in foto, Krea disegnava lei che bacia una copia di sé stessa (partita in Dreamz
- * 2026-12-09). Se il momento è un bacio o un abbraccio la foto è dal tuo sguardo e lei si sporge verso l'obiettivo.
+ * 2026-12-09). Se il momento è un bacio o un abbraccio la foto è dal tuo sguardo: di te al massimo una spalla o la mascella, mai il viso.
  */
 const TOUCH = /\b(?:baci(?!n[oi]\b)\w*|limon\w*|abbracc\w*|stringo\s+a\s+me|kiss\w*|hug\w*|embrac\w*|make\s+out)\b/i;
 export const touchMoment = (...texts) => texts.some((t) => TOUCH.test(String(t || '')));
-export const TOUCH_HINT = "Seen through the viewer's own eyes: she leans in toward the camera for the kiss or the embrace, her face very close; the viewer is not drawn (at most a hand on her); never two women, never her kissing a copy of herself or her reflection.";
+export const TOUCH_HINT = "She kisses or embraces the viewer, a man, her face close to the camera; he appears only in part (a hand on her, a shoulder, his jaw or the back of his head cropped at the edge of the frame), his face never visible; never two women, never her kissing a copy of herself or her reflection.";
 
 /** Mette le parole dell'inquadratura in testa al prompt, dopo la parola chiave della LoRA del personaggio (mai con HMNSFW). */
 export function withLead(prompt, shot, trigger) {
