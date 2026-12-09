@@ -167,7 +167,53 @@ export function sceneLorasOf(texts, { level, family, variant = null } = {}) {
 }
 export const scenePose = (scenes) => (scenes || []).map((k) => SCENE_LORAS[k]?.pose).filter(Boolean);
 
-export const hmPrefix = (hm) => (hm ? `HMNSFW ${hm.position}, ${hm.angle ? `ANGLE_${hm.angle}, ` : ''}` : '');
+/**
+ * Pose a parole (solo in esplicito): Krea conosce male i nomi delle posizioni, e senza HMNSFW «missionary» usciva con lei
+ * in piedi a schiena dritta (partita in Dreamz 2026-12-09). La posizione si cerca prima nei messaggi più recenti.
+ */
+export const POSES = {
+  reverse_cowgirl: { re: /\b(?:reverse\s+cowgirl|cowgirl\s+(?:al\s+contrario|inversa)|cavalc\w*\s+(?:al\s+contrario|di\s+spalle|dandomi\s+le\s+spalle))\b/i,
+    text: 'reverse cowgirl: the partner lies on his back and she straddles his hips facing away from him, sitting upright on top of him' },
+  missionary: { re: /\b(?:missionari\w*|missionary|ti\s+salgo\s+sopra|mi\s+sali\s+sopra|sdraiat[ao]\s+(?:sulla\s+schiena|sotto\s+di\s+(?:te|me))|(?:lying|lies)\s+on\s+(?:her|my|your)\s+back)\b/i,
+    text: 'missionary: she lies on her back (on a bed, a table or the floor) with her legs open or raised, the partner on top of her between her legs, face to face; she is lying down, never standing or sitting upright' },
+  doggy: { re: HM_POSITIONS.find(([p]) => p === 'doggy')[1],
+    text: 'doggystyle: she is on all fours (on her hands and knees) or bent forward over something, the partner kneels or stands behind her' },
+  cowgirl: { re: HM_POSITIONS.find(([p]) => p === 'cowgirl')[1],
+    text: 'cowgirl: the partner lies on his back and she straddles his hips, sitting upright on top of him, facing him' },
+  titjob: { re: /\b(?:spagnola|tra\s+(?:i\s+(?:miei\s+|tuoi\s+)?seni|le\s+(?:mie\s+|tue\s+)?tette)|titjob|titty\s*fuck\w*|paizuri|between\s+(?:her|my|your)\s+(?:breasts|tits|boobs))\b/i,
+    text: 'titjob: his penis between her breasts, she presses them together around it with her hands' },
+  blowjob: { re: /\b(?:pompin\w*|blowjob|blow\s*job|(?:succhi|lecc)\w*\s+(?:il\s+)?(?:cazzo|membro|pene)|in\s+bocca|(?:sucks?|sucking)\s+(?:his\s+|my\s+|your\s+)?(?:cock|dick|penis))\b/i,
+    text: 'blowjob: she kneels or lies in front of him with his penis in her mouth' },
+  handjob: { re: HM_POSITIONS.find(([p]) => p === 'handjob')[1],
+    text: 'handjob: she holds and strokes his penis with her hand' },
+};
+// penetrazione senza nome di posizione: le pose senza penetrazione dette prima non valgono più (prova 2026-12-09:
+// «ti penetro… ti riempio del mio seme» usciva come la spagnola di due messaggi prima)
+const PENETRATION = /\b(?:penetr\w*|(?:entro|sono|scivol\w*|vengo)\s+dentro|dentro\s+di\s+(?:te|me)|ti\s+scop\w*|mi\s+scop\w*|scopam\w*|fuck(?:s|ing)?\s+(?:her|me|you)|inside\s+(?:her|me|you))\b/i;
+const OUTER = new Set(['titjob', 'blowjob', 'handjob']);
+/** La posa più recente nominata (testi dal più recente), o null. */
+export function poseOf(texts) {
+  let pen = false;
+  for (const t of [].concat(texts).map((x) => String(x || '')).filter(Boolean)) {
+    const hit = Object.keys(POSES).find((k) => POSES[k].re.test(t) && !(pen && OUTER.has(k)));
+    if (hit) return hit;
+    pen = pen || PENETRATION.test(t);
+  }
+  return null;
+}
+
+/**
+ * Latte: la scheda di Giorgia dice «breasts swollen with milk», e quelle parole finivano in ogni foto (partita in Dreamz
+ * 2026-12-09: latte e liquidi ovunque). Il latte va nella foto solo se il momento lo mostra adesso.
+ */
+const MILK_LOOK = /\s*\b(?:swollen|full|filled|heavy|engorged|leaking|dripping)\s+with\s+(?:breast\s+)?milk\b|\b(?:milk[- ](?:filled|swollen|heavy)|lactating|leaking)\s+(?=(?:breasts?|tits|boobs|nipples?)\b)/gi;
+export const withoutMilk = (text) => String(text || '').replace(MILK_LOOK, '').replace(/\s+,/g, ',').replace(/ {2,}/g, ' ').trim();
+const MILK_NOW = /\b(?:latte|milk\w*|lattazion\w*|lactat\w*|allatt\w*)\b/i;
+/** Il latte fa parte di questo momento: il tuo ultimo messaggio o la descrizione della foto ne parlano, o la risposta mostra la lattazione. */
+export const milkNow = ({ userText = '', description = '', reply = '' } = {}) => MILK_NOW.test(userText || '') || MILK_NOW.test(description || '') || LACTATION.test(reply || '');
+const liquids = (milk, cum) => `- Liquids: ${milk ? 'milk from her nipples is part of this moment: show it once, a few drops or a thin trickle, nothing more' : 'no milk anywhere'}${cum ? '' : ', no cum'}; skin natural (at most a faint sheen of sweat), never soaked, dripping, glistening or covered in liquid; no steam, no splashes.`;
+
+export const hmPrefix = (hm) => (hm ?`HMNSFW ${hm.position}, ${hm.angle ? `ANGLE_${hm.angle}, ` : ''}` : '');
 
 /**
  * Prompt finale: token di HMNSFW in testa (o la parola chiave di una scena che vuole stare in testa), poi la parola
@@ -210,7 +256,7 @@ function framing({ together, man, level, two }) {
 }
 
 /** Il blocco di regole del filtro, scritto per intero (niente regole impilate da più parti). */
-function rules({ level, together, man, family, hm, scenes = [], two = false, shot = '' }) {
+function rules({ level, together, man, family, hm, scenes = [], two = false, shot = '', pose = null, milk = true }) {
   const body = two ? 'their bodies' : man ? 'his body' : 'her body';
   if (level === 'explicit') {
     return [
@@ -219,10 +265,12 @@ function rules({ level, together, man, family, hm, scenes = [], two = false, sho
       "- The USER's directions lead: the position, point of view, framing and what is visible, as said in the conversation above, even if said a few messages ago. Translate them literally; never replace a requested position or point of view with a different or softer one. The character's description only fills the gaps.",
       '- Position names are fine and help (cowgirl, reverse cowgirl, missionary, doggystyle, blowjob, handjob...).',
       ...scenePose(scenes).map((p) => `- ${p}`),
+      pose && POSES[pose] && !scenePose(scenes).length ? `- Pose (it must be unmistakable, describe both bodies): ${POSES[pose].text}.` : null,
       `- Structure, overriding the guide: shot type and point of view first, then the position and the sexual action${two ? ' (who does what with whom)' : ''}, then ${body} and what is exposed, then the place in one short sentence, then the light. Every sentence describes something visible: no mood words, no metaphors, no poetic adjectives.`,
       two ? '- Keep the two people clearly distinct: say for each one where they are in the frame and what they look like, so their faces and bodies do not blend.' : null,
       `- ${shot || framing({ together, man, level, two })}`,
       hm?.cum ? '- Finish: describe it plainly as cum, thick white liquid, exactly where it is on the face or body.' : null,
+      liquids(milk, hm?.cum),
       `- ${REAL}`,
       `- Length: ${hm ? '60-120' : '60-160'} words.`,
     ].filter(Boolean).join('\n');
@@ -235,6 +283,7 @@ function rules({ level, together, man, family, hm, scenes = [], two = false, sho
       : "- The character's description leads; the user's message only adds details (pose, framing) if it asks for them.",
     two ? '- Keep the two people clearly distinct: say for each one where they are in the frame and what they look like, so their faces do not blend.' : null,
     `- ${shot || framing({ together, man, level, two })}`,
+    level === 'sensual' ? `- Liquids: ${milk ? 'milk only as the conversation shows it, a few drops at most' : 'no milk'}; skin natural, never wet, dripping or glistening unless the scene is in water.` : null,
     `- ${REAL} Not posing like a model unless the request asks for a posed photo.`,
     family === 'zimage' ? '- Length and order: as in the guide.' : `- Length: ${two ? '80-170' : '60-140'} words, as in the guide.`,
   ].filter(Boolean).join('\n');
@@ -248,7 +297,7 @@ export const LOOK_TAG = 'After the prompt, on a last line of its own, write [loo
  * exchanges: recentExchanges(...) (in Normale solo il messaggio dell'utente); fromText: la foto nasce da una riserva
  * testuale (la descrizione sarebbe il messaggio stesso: non si ripete).
  */
-export function photoRequest({ card, state, media, level, exchanges = [], user, family, hm, scenes = [], fromText = false, outfits = '', now = new Date(), shot = '' }) {
+export function photoRequest({ card, state, media, level, exchanges = [], user, family, hm, scenes = [], fromText = false, outfits = '', now = new Date(), shot = '', pose = null, milk = true }) {
   const s = state.scene || {};
   const together = s.presence === 'together';
   const man = card.gender === 'uomo';
@@ -262,13 +311,13 @@ export function photoRequest({ card, state, media, level, exchanges = [], user, 
   // l'aspetto di chi guarda serve solo al POV esplicito: altrimenti Krea lo disegnava accanto (prova sul PC 2026-10-10)
   const viewer = together && user && level === 'explicit' ? [user.gender === 'uomo' ? 'an adult man' : user.gender === 'donna' ? 'an adult woman' : '', clip(user.look, 200)].filter(Boolean).join(', ') : '';
   return [
-    `Subject: ${WHO(card)}. Appearance (keep it exactly, it defines who this is): ${visualSignature(card.look, level) || '(not specified)'}`,
+    `Subject: ${WHO(card)}. Appearance (keep it exactly, it defines who this is): ${(milk ? visualSignature(card.look, level) : withoutMilk(visualSignature(card.look, level))) || '(not specified)'}`,
     fig ? `Figure (keep these proportions exactly and clearly visible${level === 'neutral' ? ', through the clothes' : ''}): ${fig}.` : null,
     `Situation: ${together ? `in person with the viewer${viewer ? ` (${viewer})` : ''}` : 'apart, texting'}${s.place ? `, at ${s.place}` : ''}${s.activity ? `, ${s.activity}` : ''}. ${timeLine(when)}${s.outfit ? ` Currently wearing: ${s.outfit}.` : ''}`,
     outfitLine(outfits),
     convo ? `Conversation (most recent last; it may be in Italian):\n${convo}` : null,
     fromText ? 'What the photo should show: what the latest message asks for, in this situation.' : `What the photo should show (written by the character): ${media.description}`,
-    rules({ level, together, man, family, hm, scenes, shot }),
+    rules({ level, together, man, family, hm, scenes, shot, pose, milk }),
     `Output format: ${media.width}x${media.height}.`,
     family && hasLenovo(family) ? LOOK_TAG : null,
     'Write the final prompt now.',
@@ -293,9 +342,14 @@ export async function engineerPhoto({ workflow, card, state, media, messages, id
   const lead = scenes.some((k) => SCENE_LORAS[k].first);
   const hm = useHm && !lead ? hmTokens([...exchanges].reverse().flatMap((e) => [e.user, e.reply]).concat(fromText ? [] : [media.description]), { together }) : null;
   // shot: inquadratura decisa da chi chiama (Dreamz), al posto di quella della chat
-  const request = photoRequest({ card, state, media, level, exchanges, user, family, hm, scenes, fromText, outfits: outfitNotes(messages, idx), shot });
+  // posa a parole (esplicito) e latte solo se il momento lo mostra (partita in Dreamz 2026-12-09)
+  const recent = [...exchanges].reverse().flatMap((e) => [e.user, e.reply]);
+  const pose = level === 'explicit' ? (hm?.position && hm.position !== 'cum' ? hm.position.replace(/_anal$/, '') : poseOf([fromText ? '' : media.description, ...recent])) : null;
+  const last = exchanges.at(-1) || {};
+  const milk = scenes.includes('lactation') || milkNow({ userText: last.user, reply: last.reply, description: fromText ? '' : media.description });
+  const request = photoRequest({ card, state, media, level, exchanges, user, family, hm, scenes, fromText, outfits: outfitNotes(messages, idx), shot, pose, milk });
   const charLora = family === 'krea2' && card.lora?.file ? card.lora : null;
-  const result = { level, reason, hm, request, charLora: !!charLora, lenovo: hasLenovo(family) ? true : null, scenes, prompt: '' };
+  const result = { level, reason, hm, pose, milk, request, charLora: !!charLora, lenovo: hasLenovo(family) ? true : null, scenes, prompt: '' };
   if (dryRun) return { ...result, prompt: finishPrompt('(prompt di Gemma)', { hm, trigger: charLora?.trigger, scenes }) };
   let text = '';
   const out = await ollama.chat({

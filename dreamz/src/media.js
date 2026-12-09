@@ -12,7 +12,7 @@ import * as ollama from '../../src/ollama.js';
 import chatbzConfig from '../../src/config.js';
 import { normalizeCard } from '../../src/characters.js';
 import { workflows, getWorkflow, buildGraph, dimensions, dimensionsForRatio, frameCount, randomSeed, checkAvailability } from '../../src/workflows.js';
-import { engineerPhoto, photoLevel, applyPhotoStack, applySingleFace, faceDenoise, LEVEL_LABEL } from '../../src/photo.js';
+import { engineerPhoto, photoLevel, applyPhotoStack, applySingleFace, faceDenoise, poseOf, LEVEL_LABEL } from '../../src/photo.js';
 import { bodyLoras, withDerived, installedLoras, bodyFamily, lenovoLora, comfyLoras } from '../../src/body.js';
 import { promptEngineerSystem, characterMediaRequest, cleanPrompt } from '../../src/prompts.js';
 import { applyVideoStack, isMinimax, videoNeeds, videoRules, leadPrompt } from '../../src/minimax.js';
@@ -82,6 +82,14 @@ export function levelOf(story, card, { userText, reply, wanted, floor }) {
   return lv;
 }
 
+/** Filtro e posa del momento (per le foto automatiche di stories.js): { level, pose }. */
+export function momentOf(story, messageId) {
+  const card = cardOf(story);
+  const { userText, reply } = moment(story, messageId);
+  const { level } = levelOf(story, card, { userText, reply });
+  return { level, pose: level === 'explicit' ? poseOf([userText, reply]) : null };
+}
+
 /** Il punto della storia: messaggi, indice del messaggio a cui si attacca il media, ultimo messaggio tuo e risposta. */
 function moment(story, messageId) {
   const messages = db.messages(story.id);
@@ -108,7 +116,7 @@ const clip = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
  */
 // prova sul PC 2026-12-09: con la sola regola Gemma scriveva «wide» ma descriveva lo stesso mezzo busto; ora la regola
 // chiede l'inquadratura nella prima frase e il server mette comunque in testa al prompt le parole dell'inquadratura (lead)
-const ALONE = 'Only she is in the photo: the viewer never appears (at most their hands, in a first-person shot), no other people. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
+const ALONE = 'Only she is in the photo: the viewer never appears (at most their hands, in a first-person shot), no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it (how much of her body is visible, how much of the place).';
 export const SHOTS = {
   pov: { label: 'Il tuo sguardo', lead: ['first-person view, close up', 'first-person view, waist up'],
     text: `Point of view: the viewer's own eyes, close, as if right in front of her (face and shoulders, or waist up); she reacts to the viewer. ${ALONE}` },
@@ -121,6 +129,19 @@ export const SHOTS = {
   angle: { label: 'Angolo insolito', lead: ['low angle shot from below', 'high angle shot from above', 'shot through a doorway'],
     text: `Framing: taken by the viewer from an unusual angle (from low down, from above, through a doorway, past an object in the foreground), medium or full shot. ${ALONE}` },
 };
+// in esplicito chi guarda è il partner: qualche parte del suo corpo entra per forza nell'inquadratura (mani, busto, pene)
+const ALONE_X = "She is the only person fully in the photo: the viewer (her partner) appears only through the parts of his body really in frame from his eyes (hands, torso, legs, penis), never his face or his whole figure; no other people, never a second woman or a second copy of her. Write this framing in the first sentence of the prompt, in plain words, and keep the whole prompt consistent with it.";
+/** Regola dell'inquadratura per il filtro della foto. */
+export const shotText = (shot, level) => (SHOTS[shot] ? (level === 'explicit' ? SHOTS[shot].text.replace(ALONE, ALONE_X) : SHOTS[shot].text) : '');
+
+/**
+ * Baci e abbracci: con una persona sola in foto, Krea disegnava lei che bacia una copia di sé stessa (partita in Dreamz
+ * 2026-12-09). Se il momento è un bacio o un abbraccio la foto è dal tuo sguardo e lei si sporge verso l'obiettivo.
+ */
+const TOUCH = /\b(?:baci(?!n[oi]\b)\w*|limon\w*|abbracc\w*|stringo\s+a\s+me|kiss\w*|hug\w*|embrac\w*|make\s+out)\b/i;
+export const touchMoment = (...texts) => texts.some((t) => TOUCH.test(String(t || '')));
+export const TOUCH_HINT = "Seen through the viewer's own eyes: she leans in toward the camera for the kiss or the embrace, her face very close; the viewer is not drawn (at most a hand on her); never two women, never her kissing a copy of herself or her reflection.";
+
 /** Mette le parole dell'inquadratura in testa al prompt, dopo la parola chiave della LoRA del personaggio (mai con HMNSFW). */
 export function withLead(prompt, shot, trigger) {
   const leads = SHOTS[shot]?.lead;
@@ -131,9 +152,11 @@ export function withLead(prompt, shot, trigger) {
 }
 // «Varia»: un'inquadratura diversa dall'ultima della storia; in esplicito comanda il POV della chat (le indicazioni dell'utente)
 const AUTO = ['pov', 'pov', 'candid', 'candid', 'wide', 'angle', 'selfie'];
-function pickShot(story, wanted, level) {
+function pickShot(story, wanted, level, { touch = false } = {}) {
   if (SHOTS[wanted]) return wanted;
-  if (level === 'explicit') return null;
+  if (touch) return 'pov';
+  // partita in Dreamz 2026-12-09: l'angolo insolito ha dato le foto migliori; in esplicito una volta su tre
+  if (level === 'explicit') return Math.random() < 1 / 3 ? 'angle' : null;
   const last = db.mediaOfStory(story.id).findLast((m) => m.type === 'image' && m.shot)?.shot;
   const pool = AUTO.filter((k) => k !== last);
   return pool[Math.floor(Math.random() * pool.length)];
@@ -144,14 +167,14 @@ function pickShot(story, wanted, level) {
  * level: filtro scelto a mano (neutral|sensual|explicit) o vuoto per deciderlo dalla scena.
  * Risponde subito con il media in preparazione; il resto va avanti in coda.
  */
-export async function requestPhoto(story, { hint = '', level, messageId, auto = false, shot = '' } = {}) {
+export async function requestPhoto(story, { hint = '', level, messageId, auto = false, autoWhy = '', shot = '' } = {}) {
   if (!(await status()).photo) throw httpError(503, (await status()).reason || 'Foto non disponibili', 'media_disabled');
   const card = cardOf(story);
   const { message } = moment(story, messageId);
   const w = getWorkflow(INSTANT[card.style] || INSTANT.krea, 'image');
   const aspect = '3:4';
   const md = db.addMedia(story.id, message.id, {
-    type: 'image', status: 'engineering', auto: !!auto || undefined, hint: clip(hint, 600), wanted: level || null, wantedShot: SHOTS[shot] ? shot : null, workflow: w.id, aspect, ...dimensions(w, aspect), seed: randomSeed(), prompt: '',
+    type: 'image', status: 'engineering', auto: !!auto || undefined, autoWhy: auto ? autoWhy || undefined : undefined, hint: clip(hint, 600), wanted: level || null, wantedShot: SHOTS[shot] ? shot : null, workflow: w.id, aspect, ...dimensions(w, aspect), seed: randomSeed(), prompt: '',
   });
   start(md, () => photoJob(story, md));
   return publicMedia(md);
@@ -167,14 +190,18 @@ async function photoJob(story, md) {
   const user = profile(source.getUser(story.ownerId));
   const w = getWorkflow(md.workflow, 'image');
   const forced = levelOf(story, card, { userText: [userText, md.hint].join('\n'), reply, wanted: md.wanted });
-  const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', `(where the story started: ${clip([story.scenario.place, story.scenario.setting].filter(Boolean).join(' - '), 400)}; if the conversation has moved somewhere else, the conversation wins)`].filter(Boolean).join(' ');
+  // la trama dello scenario solo all'inizio: dopo portava nelle foto dettagli fissi (il latte di Giorgia in ogni foto)
+  const opening = messages.slice(0, idx + 1).filter((m) => m.role === 'assistant').length <= 2;
+  const where = clip([story.scenario.place, opening ? story.scenario.setting : ''].filter(Boolean).join(' - '), 400);
+  const touch = forced.level !== 'explicit' && touchMoment(md.hint || userText, reply);   // in esplicito la scena a due la regge già la posa
+  const description = [md.hint || 'this exact moment of the story, as the viewer sees it right now', touch ? TOUCH_HINT : '', where ? `(where the story started: ${where}; if the conversation has moved somewhere else, the conversation wins)` : ''].filter(Boolean).join(' ');
   const strong = forced.level === 'explicit' ? await explicitModel(story.ownerId) : null;
-  const shot = pickShot(story, md.wantedShot, forced.level);
+  const shot = pickShot(story, md.wantedShot, forced.level, { touch });
   const r = await llm.withGpu(`prompt della foto (${card.name})`, () => engineerPhoto({
     workflow: w, card, state: stateOf(story), media: { ...md, description }, messages, idx, userText: md.hint || userText, reply, user,
-    model: modelOf(story.ownerId), explicitModel: strong, signal: job.ctrl.signal, level: forced, shot: shot ? SHOTS[shot].text : '',
+    model: modelOf(story.ownerId), explicitModel: strong, signal: job.ctrl.signal, level: forced, shot: shotText(shot, forced.level),
   }), { onWait: (t) => { job.wait = t; } });
-  Object.assign(md, { prompt: withLead(r.prompt, shot, card.lora?.trigger), level: r.level, levelReason: r.reason, charLora: !!r.charLora, lenovo: r.lenovo, shot: shot || null, status: 'queued' });
+  Object.assign(md, { prompt: withLead(r.prompt, shot, card.lora?.trigger), level: r.level, levelReason: r.reason, charLora: !!r.charLora, lenovo: r.lenovo, shot: shot || null, pose: r.pose || null, status: 'queued' });
   db.saveMedia(md);
   await render(story, md, card);
 }
@@ -363,7 +390,7 @@ export function publicMedia(m) {
     id: m.id, messageId: m.messageId, type: m.type, status: m.status, hint: m.hint || '', prompt: m.prompt || '',
     level: m.level || null, levelText: m.level ? `${LEVEL_LABEL[m.level]}${m.levelReason ? ` · ${m.levelReason}` : ''}` : '',
     url: m.file ? `/media/${m.file}` : null, width: m.width, height: m.height, seconds: m.totalSeconds || m.seconds || null, sourceId: m.sourceId || null,
-    mode: m.mode || null, auto: !!m.auto, storyId: m.storyId, shot: m.shot || null, shotText: SHOTS[m.shot]?.label || '',
+    mode: m.mode || null, auto: !!m.auto, autoWhy: m.autoWhy || '', storyId: m.storyId, shot: m.shot || null, shotText: SHOTS[m.shot]?.label || '',
     error: m.error || null, createdAt: m.createdAt,
     progress: job?.progress || null, phase: job?.phase || '', wait: job?.wait || '',
   };

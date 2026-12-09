@@ -87,7 +87,7 @@ The scenario comes first and wins over everything below about you: if it gives y
 
 ${INTENSITY[level] || INTENSITY.hot}${level === 'hot' && c.intimacy === 'confidenza' ? `\n${SLOW}` : ''}
 
-${options.autoPhoto ? PHOTO_TAG : NO_PHOTOS}
+${options.autoPhoto !== false ? PHOTO_TAG : NO_PHOTOS}
 ${chapterText(s, options.chapter)}
 # Who you are usually (your card: the scenario wins where they differ)
 ## Personality

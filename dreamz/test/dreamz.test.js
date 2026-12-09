@@ -99,7 +99,7 @@ test('scenari: lo scenario vince sulla scheda, anche sull\'intimità', async () 
 
 test('prompt: scenario, intensità e cronologia tagliata dal fondo', async () => {
   const { systemPrompt, buildMessages, cleanReply, takePhotoTag } = await import('../src/prompt.js');
-  const sys = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x', intimacy: 'mai' }, scenario: { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti' }, level: 'soft', user: { name: 'Andrea', gender: 'uomo' } });
+  const sys = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x', intimacy: 'mai' }, scenario: { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti' }, level: 'soft', user: { name: 'Andrea', gender: 'uomo' }, options: { autoPhoto: false } });
   assert.match(sys, /A night train\./);
   assert.match(sys, /Intensity: romantic/);
   assert.match(sys, /Andrea is a man/);
@@ -350,4 +350,19 @@ test('inquadrature: lei sola, mai chi guarda, e senza scelta tutto come in ChatB
 
 test('il database di ChatBz resta com\'era', () => {
   assert.ok(chatbzBytes().equals(before0));
+});
+
+test('foto: baci con una persona sola dal tuo sguardo; inquadrature in esplicito con il partner; momenti chiave', async () => {
+  const { touchMoment, shotText } = await import('../src/media.js');
+  const { sceneChanged } = await import('../src/stories.js');
+  assert.equal(touchMoment('*ti bacio*'), true);
+  assert.equal(touchMoment('le mani sul bacino'), false);
+  assert.equal(touchMoment('ciao', 'She hugs you tight'), true);
+  assert.match(shotText('angle', 'neutral'), /never a second woman/);
+  assert.match(shotText('angle', 'explicit'), /parts of his body really in frame/);
+  assert.doesNotMatch(shotText('angle', 'explicit'), /the viewer never appears/);
+  assert.equal(shotText(null, 'explicit'), '');
+  assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'by the tavern fireplace', outfit: 'silk blouse, open' }), false);
+  assert.equal(sceneChanged({ place: 'near the fireplace in the tavern', outfit: 'a silk blouse' }, { place: 'her bedroom upstairs', outfit: 'a silk blouse' }), true);
+  assert.equal(sceneChanged(null, { place: 'x' }), false);
 });

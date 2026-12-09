@@ -410,3 +410,27 @@ test('foto: i vestiti decisi qualche messaggio fa arrivano alla richiesta; l\'in
   assert.equal(updateScene({ intimacy: 'flirt' }, { intimacy: 'intimate' }, { auto: true }).intimacy, 'intimate');
   assert.equal(updateScene({ intimacy: 'none' }, { intimacy: 'intimate' }).intimacy, 'intimate');   // a mano sì
 });
+
+test('foto: il latte della scheda solo se il momento lo mostra; liquidi contenuti; pose a parole', async () => {
+  const { photoRequest, withoutMilk, milkNow, poseOf } = await import('../src/photo.js');
+  const look = 'Voluptuous hourglass figure: huge, heavy, full breasts swollen with milk, narrow waist. Her milk-filled breasts sway.';
+  assert.equal(withoutMilk(look), 'Voluptuous hourglass figure: huge, heavy, full breasts, narrow waist. Her breasts sway.');
+  assert.equal(milkNow({ userText: 'ti tolgo la camicetta' }), false);
+  assert.equal(milkNow({ userText: 'il latte scorre nella mia bocca' }), true);
+  const card = { name: 'Giorgia', gender: 'donna', age: 30, look };
+  const base = { card, state: { scene: { presence: 'together' } }, media: { description: 'x', width: 768, height: 1024 }, level: 'explicit' };
+  const dry = photoRequest({ ...base, milk: false, pose: 'missionary' });
+  assert.doesNotMatch(dry, /swollen with milk/);
+  assert.match(dry, /no milk anywhere/);
+  assert.match(dry, /never soaked, dripping, glistening/);
+  assert.match(dry, /she lies on her back.*never standing/);
+  assert.match(photoRequest({ ...base, milk: true }), /swollen with milk[\s\S]*a few drops or a thin trickle/);
+  assert.equal(poseOf(['ti prendo alla missionaria']), 'missionary');
+  assert.equal(poseOf(['*ti salgo sopra e ti penetro*']), 'missionary');
+  assert.equal(poseOf(['cavalcami al contrario']), 'reverse_cowgirl');
+  assert.equal(poseOf(['mettiti a pecorina', 'missionario']), 'doggy');   // vince il più recente (il primo)
+  assert.equal(poseOf(['infilo il membro tra i tuoi seni']), 'titjob');
+  assert.equal(poseOf(['ti penetro con forza', 'infilo il membro tra i tuoi seni']), null);   // la penetrazione dopo chiude la spagnola
+  assert.equal(poseOf(['ti penetro con forza', 'a pecorina']), 'doggy');
+  assert.equal(poseOf(['ciao']), null);
+});
