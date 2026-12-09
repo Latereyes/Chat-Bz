@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0d0b12">
+  <title>Dreamz</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌙</text></svg>">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top" id="top" hidden>
+    <a class="logo" href="#/"><span class="moon">🌙</span> Dreamz</a>
+    <nav class="tabs">
+      <a href="#/" data-tab="explore">Esplora</a>
+      <a href="#/storie" data-tab="stories">Storie</a>
+      <a href="#/impostazioni" data-tab="settings">Impostazioni</a>
+    </nav>
+    <span class="status" id="status" title="Stato di Ollama"></span>
+  </header>
+  <main id="view"></main>
+  <!-- sul telefono la navigazione sta in basso, a portata di pollice -->
+  <nav class="bottom-nav" id="bottom" hidden>
+    <a href="#/" data-tab="explore"><span>✨</span>Esplora</a>
+    <a href="#/storie" data-tab="stories"><span>💬</span>Storie</a>
+    <a href="#/impostazioni" data-tab="settings"><span>⚙️</span>Impostazioni</a>
+  </nav>
+  <div id="modal" class="modal" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/vendor/marked.umd.js"></script>
+  <script src="/vendor/purify.min.js"></script>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

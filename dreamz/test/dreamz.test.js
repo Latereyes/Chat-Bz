@@ -1,0 +1,270 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { randomBytes, scryptSync } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+/**
+ * Dreamz da capo a fondo, senza GPU: dati di ChatBz finti in una cartella temporanea e un finto Ollama
+ * che risponde in streaming. Il database di ChatBz non deve mai cambiare.
+ */
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dreamz-'));
+const chatbzData = path.join(tmp, 'chatbz');
+fs.mkdirSync(path.join(chatbzData, 'media', 'u1'), { recursive: true });
+
+const hash = (pw) => { const salt = randomBytes(16); return `scrypt:${salt.toString('hex')}:${scryptSync(pw, salt, 64).toString('hex')}`; };
+fs.writeFileSync(path.join(chatbzData, 'users.json'), JSON.stringify([
+  { id: 'u1', username: 'andrea', displayName: 'Andrea', role: 'admin', passwordHash: hash('segreta1'), mustChangePassword: false, profile: { name: 'Andrea', gender: 'uomo' } },
+  { id: 'u2', username: 'nuovo', displayName: 'Nuovo', role: 'user', passwordHash: hash('1234'), mustChangePassword: true },
+]));
+fs.writeFileSync(path.join(chatbzData, 'media', 'u1', 'ava.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+{
+  const d = new DatabaseSync(path.join(chatbzData, 'chatbz.sqlite'));
+  d.exec('CREATE TABLE characters (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, card TEXT NOT NULL, avatar TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)');
+  const ins = d.prepare('INSERT INTO characters VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run('char-giulia-0001', 'u1', JSON.stringify({ name: 'Giulia', age: 27, gender: 'donna', personality: 'Ironica e veloce. Tiene alla sua indipendenza.', intimacy: 'aperta', look: 'Italian woman' }), 'u1/ava.png', 1, 2);
+  ins.run('char-sam-000002', 'u1', JSON.stringify({ name: 'Sam', age: 29, gender: 'altro', personality: 'Gentile, sognatrice.', intimacy: 'mai' }), null, 1, 1);
+  ins.run('char-other-0003', 'u2', JSON.stringify({ name: 'Altro', age: 30 }), null, 1, 1);
+  d.close();
+}
+const chatbzBytes = () => fs.readFileSync(path.join(chatbzData, 'chatbz.sqlite'));
+const before0 = chatbzBytes();
+
+// Finto Ollama: ricorda le richieste e risponde a pezzi
+const seen = [];
+const ollama = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    const j = body ? JSON.parse(body) : {};
+    if (req.url === '/api/version') return res.end('{"version":"0"}');
+    if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'gemma4-12b-uncensored:latest', details: {} }, { name: 'qwen3.8-coder:latest' }] }));
+    if (req.url !== '/api/chat') { res.statusCode = 404; return res.end('{}'); }
+    seen.push(j);
+    const sys = j.messages[0].content;
+    if (j.format === 'json') {
+      const content = sys.includes('Invent 3 original')
+        ? JSON.stringify({ scenarios: [{ title: 'Festival', tagline: 'Fango e musica.', category: 'Avventura', level: 'explicit', relation: 'amici', place: 'un festival', setting: 'A summer festival.', charRole: 'You are...', userRole: 'The user is...', emoji: '🎪' }] })
+        : JSON.stringify({ replies: ['*sorrido* ciao', 'Dimmi tutto', 'E adesso?'] });
+      return res.end(JSON.stringify({ message: { content }, done: true }));
+    }
+    const words = ['Giulia: *si', ' sistema i capelli*', ' Ciao, finalmente.'];
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    for (const w of words) res.write(JSON.stringify({ message: { content: w }, done: false }) + '\n');
+    res.end(JSON.stringify({ message: { content: '' }, done: true }) + '\n');
+  });
+});
+
+let base;
+let server;
+let cookie = '';
+before(async () => {
+  await new Promise((r) => ollama.listen(0, '127.0.0.1', r));
+  process.env.CHATBZ_DATA_DIR = chatbzData;
+  process.env.DREAMZ_DATA_DIR = path.join(tmp, 'dreamz');
+  process.env.OLLAMA_URL = `http://127.0.0.1:${ollama.address().port}`;
+  process.env.GPU_ARBITER = '0';
+  process.env.COMFY_URL = 'http://127.0.0.1:9';   // nessun ComfyUI: i test non toccano mai la GPU vera
+  const { app } = await import('../server.js');
+  server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => { server?.close(); ollama.close(); });
+
+async function call(p, { method = 'GET', body } = {}) {
+  const res = await fetch(base + p, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), cookie }, body: body ? JSON.stringify(body) : undefined });
+  const sc = res.headers.get('set-cookie');
+  if (sc) cookie = sc.split(';')[0];
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); }
+  return { status: res.status, data };
+}
+
+test('scenari: intensità mai oltre il tetto del personaggio', async () => {
+  const { effectiveLevel, forCharacter, CATALOG, normalizeScenario } = await import('../src/scenarios.js');
+  assert.equal(effectiveLevel('explicit', { intimacy: 'mai' }), 'soft');
+  assert.equal(effectiveLevel('explicit', { intimacy: 'aperta' }), 'explicit');
+  assert.equal(effectiveLevel('boh', { intimacy: 'aperta' }), 'hot');
+  assert.ok(forCharacter({ intimacy: 'mai' }).every((s) => s.category !== 'Piccante'));
+  assert.equal(new Set(CATALOG.map((s) => s.id)).size, CATALOG.length);
+  for (const s of CATALOG) assert.deepEqual(normalizeScenario(s).setting, s.setting);
+  assert.equal(normalizeScenario({ cover: { colors: ['red', 'x'] } }).cover.colors.length, 2);
+});
+
+test('prompt: scenario, intensità e cronologia tagliata dal fondo', async () => {
+  const { systemPrompt, buildMessages, cleanReply, takePhotoTag } = await import('../src/prompt.js');
+  const sys = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x', intimacy: 'mai' }, scenario: { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti' }, level: 'soft', user: { name: 'Andrea', gender: 'uomo' } });
+  assert.match(sys, /A night train\./);
+  assert.match(sys, /Intensity: romantic/);
+  assert.match(sys, /Andrea is a man/);
+  assert.match(sys, /Never say you are sending a photo/);
+  assert.doesNotMatch(sys, /Chapter/);
+  // foto spontanee, capitolo in corso e ricordo della scena
+  const scenario = { title: 'Treno', setting: 'A night train.', relation: 'sconosciuti', chapters: [{ title: 'Il viaggio', goal: 'Meet.' }, { title: 'La notte', goal: 'Get close.' }] };
+  const sys2 = systemPrompt({ character: { name: 'Sam', age: 29, gender: 'altro', personality: 'x' }, scenario, level: 'hot', user: {}, options: { autoPhoto: true, chapter: 1, scene: { place: 'the dining car', outfit: 'a red dress' } } });
+  assert.match(sys2, /\[photo: /);
+  assert.match(sys2, /Chapter 2 of 2: La notte\nGet close\./);
+  assert.match(sys2, /last chapter/);
+  assert.match(sys2, /Place: the dining car/);
+  assert.match(sys2, /wearing: a red dress/);
+  assert.deepEqual(takePhotoTag('*sorride* Guarda qui.\n[photo: a selfie on the train]'), { text: '*sorride* Guarda qui.', photo: 'a selfie on the train' });
+  assert.deepEqual(takePhotoTag('niente foto'), { text: 'niente foto', photo: null });
+  const history = [{ role: 'assistant', content: 'apertura' }, ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `m${i} `.repeat(50) }))];
+  const msgs = buildMessages({ system: 'S', history, budget: 1000 });
+  assert.equal(msgs[0].role, 'system');
+  assert.equal(msgs[1].content, 'apertura');
+  assert.match(msgs[2].content, /not shown/);
+  assert.match(msgs.at(-1).content, /m19/);
+  assert.ok(msgs.length < history.length);
+  assert.equal(cleanReply('**Giulia:** *ride* ciao ((nota))', 'Giulia Ferraris'), '*ride* ciao');
+  assert.equal(cleanReply('*sbadiglia* Che notte.\n\n[Chapter 2: Sotto le stelle]', 'Giulia'), '*sbadiglia* Che notte.');
+});
+
+test('accesso con gli utenti di ChatBz', async () => {
+  assert.equal((await call('/api/characters')).status, 401);
+  assert.equal((await call('/api/auth/login', { method: 'POST', body: { username: 'andrea', password: 'sbagliata' } })).status, 401);
+  const nuovo = await call('/api/auth/login', { method: 'POST', body: { username: 'nuovo', password: '1234' } });
+  assert.equal(nuovo.status, 403);
+  assert.match(nuovo.data.error, /ChatBz/);
+  const ok = await call('/api/auth/login', { method: 'POST', body: { username: 'Andrea', password: 'segreta1' } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.profile.name, 'Andrea');
+});
+
+test('galleria: solo i propri personaggi, con avatar', async () => {
+  const { data } = await call('/api/characters');
+  assert.deepEqual(data.map((c) => c.name).sort(), ['Giulia', 'Sam']);
+  const giulia = data.find((c) => c.name === 'Giulia');
+  assert.equal(giulia.tagline, 'Ironica e veloce.');
+  const img = await fetch(base + giulia.avatarUrl, { headers: { cookie } });
+  assert.equal(img.status, 200);
+  assert.equal((await call('/api/characters/char-other-0003')).status, 404);
+  const sam = await call('/api/characters/char-sam-000002');
+  assert.equal(sam.data.character.cap, 'soft');
+  assert.ok(sam.data.scenarios.every((s) => s.level === 'soft'));
+});
+
+test('storia: apertura, risposta in streaming, rigenera, continua, riavvolgi', async () => {
+  const created = await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: 'ufficio-tardi', level: 'explicit' } });
+  assert.equal(created.status, 200);
+  const id = created.data.id;
+  assert.equal(created.data.level, 'explicit');
+
+  const open = await call(`/api/stories/${id}/opening`, { method: 'POST' });
+  assert.deepEqual(open.data.map((e) => e.type), ['text', 'text', 'text', 'done']);
+  assert.equal(open.data.at(-1).message.content, '*si sistema i capelli* Ciao, finalmente.');   // nome in testa tolto
+  assert.match(seen.at(-1).messages[0].content, /Straordinari/);
+  assert.match(seen.at(-1).messages[0].content, /Intensity: explicit/);
+  assert.equal((await call(`/api/stories/${id}/opening`, { method: 'POST' })).status, 400);
+
+  const reply = await call(`/api/stories/${id}/messages`, { method: 'POST', body: { content: '*mi siedo accanto a te*' } });
+  assert.equal(reply.data[0].type, 'user');
+  assert.equal(reply.data.at(-1).type, 'done');
+  assert.deepEqual(seen.at(-1).messages.slice(1).map((m) => m.role), ['assistant', 'user']);
+
+  const regen = await call(`/api/stories/${id}/regenerate`, { method: 'POST' });
+  assert.equal(regen.data.at(-1).message.variants.length, 2);
+  const cont = await call(`/api/stories/${id}/continue`, { method: 'POST' });
+  assert.match(seen.at(-1).messages.at(-1).content, /Continue the scene/);
+  assert.equal(cont.data.at(-1).type, 'done');
+
+  let story = (await call(`/api/stories/${id}`)).data;
+  assert.equal(story.messages.length, 4);
+  const pick = await call(`/api/stories/${id}/messages/${story.messages[2].id}/variant`, { method: 'POST', body: { index: 0 } });
+  assert.equal(pick.status, 200);
+  await call(`/api/stories/${id}/messages/${story.messages[1].id}`, { method: 'DELETE' });
+  story = (await call(`/api/stories/${id}`)).data;
+  assert.equal(story.messages.length, 1);
+
+  const notes = await call(`/api/stories/${id}`, { method: 'PATCH', body: { notes: 'Si chiama Luca il capo', level: 'soft' } });
+  assert.equal(notes.data.level, 'soft');
+  await call(`/api/stories/${id}/continue`, { method: 'POST' });
+  assert.match(seen.at(-1).messages[0].content, /Si chiama Luca il capo/);
+
+  const list = (await call('/api/stories')).data;
+  assert.equal(list[0].id, id);
+  assert.equal(list[0].scenario.title, 'Straordinari');
+});
+
+test('capitoli e foto spontanee', async () => {
+  const s = (await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: 'treno-notte', level: 'hot' } })).data;
+  await call(`/api/stories/${s.id}/opening`, { method: 'POST' });
+  let story = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(story.scenario.chapters.length, 3);
+  assert.equal(story.options.chapter, 0);
+  assert.match(seen.at(-1).messages[0].content, /Chapter 1 of 3/);
+  const next = await call(`/api/stories/${s.id}/chapter`, { method: 'POST' });
+  assert.equal(next.data.at(-1).type, 'done');
+  assert.match(seen.at(-1).messages[0].content, /Chapter 2 of 3/);
+  assert.match(seen.at(-1).messages.at(-1).content, /next chapter/);
+  await call(`/api/stories/${s.id}/chapter`, { method: 'POST' });
+  assert.equal((await call(`/api/stories/${s.id}/chapter`, { method: 'POST' })).status, 400);   // già all'ultimo
+  const on = await call(`/api/stories/${s.id}`, { method: 'PATCH', body: { autoPhoto: true } });
+  assert.equal(on.data.options.autoPhoto, true);
+  await call(`/api/stories/${s.id}/continue`, { method: 'POST' });
+  assert.match(seen.at(-1).messages[0].content, /\[photo: /);
+  story = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(story.options.chapter, 2);
+  assert.ok(story.scenario.chapters.every((c) => c.title && c.goal));
+});
+
+test('il tetto del personaggio vale anche se la storia chiede di più', async () => {
+  const s = await call('/api/stories', { method: 'POST', body: { characterId: 'char-sam-000002', scenarioId: 'domenica', level: 'explicit' } });
+  assert.equal(s.data.level, 'soft');
+  const other = await call('/api/stories', { method: 'POST', body: { characterId: 'char-other-0003', scenarioId: 'domenica' } });
+  assert.equal(other.status, 404);
+});
+
+test('scenari tuoi e su misura, suggerimenti', async () => {
+  const mine = await call('/api/scenarios', { method: 'POST', body: { characterId: 'char-giulia-0001', title: 'Lezione di guida', setting: 'Parcheggio vuoto.', level: 'hot' } });
+  assert.equal(mine.data.source, 'custom');
+  const invented = await call('/api/characters/char-sam-000002/scenarios/invent', { method: 'POST' });
+  assert.equal(invented.data[0].title, 'Festival');
+  assert.equal(invented.data[0].level, 'soft');   // Sam: intimità chiusa
+  const page = (await call('/api/characters/char-giulia-0001')).data;
+  assert.ok(page.scenarios.some((s) => s.title === 'Lezione di guida'));
+  assert.ok(!page.scenarios.some((s) => s.title === 'Festival'));   // inventato per Sam, non per Giulia
+  const story = (await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: mine.data.id } })).data;
+  const sug = await call(`/api/stories/${story.id}/suggest`, { method: 'POST' });
+  assert.equal(sug.data.replies.length, 3);
+  assert.equal((await call(`/api/scenarios/${mine.data.id}`, { method: 'DELETE' })).status, 200);
+});
+
+test('senza ComfyUI: foto e video non disponibili e nessuna chiamata alla GPU', async () => {
+  const story = (await call('/api/stories')).data[0];
+  const photo = await call(`/api/stories/${story.id}/photo`, { method: 'POST' });
+  assert.equal(photo.status, 503);
+  assert.equal(photo.data.code, 'media_disabled');
+  assert.match(photo.data.error, /ComfyUI/);
+  const meta = (await call('/api/meta')).data.media;
+  assert.equal(meta.photo, false);
+  assert.equal(meta.video, false);
+  assert.deepEqual((await call(`/api/stories/${story.id}`)).data.media, []);
+  const models = (await call('/api/models')).data.models.map((m) => m.name);
+  assert.deepEqual(models, ['gemma4-12b-uncensored:latest']);   // Qwen Coder nascosto
+  assert.equal((await call('/media/u1/..%2F..%2Fchatbz%2Fchatbz.sqlite')).status, 404);
+});
+
+test('filtro delle foto: segue la scena, mai oltre l’intensità della storia', async () => {
+  const { levelOf } = await import('../src/media.js');
+  const card = { name: 'Giulia', gender: 'donna', intimacy: 'aperta' };
+  const story = (level) => ({ level, scenario: { place: 'un bar' } });
+  const naked = { userText: 'mandami una foto nuda', reply: '' };
+  assert.equal(levelOf(story('soft'), card, naked).level, 'neutral');
+  assert.match(levelOf(story('soft'), card, naked).reason, /intensità della storia/);
+  assert.equal(levelOf(story('hot'), card, naked).level, 'sensual');
+  assert.equal(levelOf(story('hot'), card, { userText: 'ciao' }).level, 'sensual');   // scena di flirt
+  assert.equal(levelOf(story('explicit'), card, naked).level, 'explicit');
+  assert.equal(levelOf(story('explicit'), card, { userText: 'ciao' }).level, 'sensual');
+  assert.equal(levelOf(story('hot'), card, { wanted: 'explicit' }).level, 'sensual');
+  assert.equal(levelOf(story('explicit'), card, { wanted: 'neutral' }).level, 'neutral');
+  assert.equal(levelOf(story('explicit'), card, { userText: 'ciao', floor: 'explicit' }).level, 'explicit');
+});
+
+test('il database di ChatBz resta com\'era', () => {
+  assert.ok(chatbzBytes().equals(before0));
+});

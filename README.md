@@ -4,6 +4,8 @@ Personaggi AI locali con cui hai **una sola relazione continua**: vi scrivete qu
 
 Nasce dall'interfaccia e dal motore di LocalAI (chat veloce, coda GPU, workflow con guide di prompting) e dalle idee di ChatBz 1 (rapporto, intimità, foto in chat).
 
+> **Dreamz**, la versione a scenari con gli stessi personaggi (senza social, con foto e video della scena), è in [`dreamz/`](dreamz/README.md): `npm run dreamz`, porta 3200.
+
 ## Avvio
 
 ```bash
