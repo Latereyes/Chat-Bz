@@ -41,7 +41,20 @@ export function sceneText(scene) {
 ${scene.place ? `Place: ${scene.place}\n` : ''}${scene.outfit ? `What you are wearing: ${scene.outfit}\n` : ''}${scene.activity ? `What is happening: ${scene.activity}\n` : ''}`;
 }
 
-export function systemPrompt({ character: c, scenario: s, level, user, notes, options = {} }) {
+/** Modalità sfida: quanto il personaggio è conquistato adesso (l'interesse lo calcola il giudice, src/challenge.js). */
+function challengeText(ch, level) {
+  if (!ch) return '';
+  const i = ch.interest;
+  const band = i < 20 ? 'very low: you are bored or annoyed and close to ending this. Short, cool replies; no flirting back, no moving closer, no smiles you don\'t mean: let them feel they are losing you.'
+    : i < 45 ? 'lukewarm: polite but guarded. Don\'t give away personal things or closeness easily: make them work for it.'
+      : i < 70 ? 'growing: you are enjoying this and curious about them, but you still hold something back.'
+        : 'high: you are drawn to them and you let it show.';
+  return `\n# You are not easy to win over
+The user has to earn your interest with how they treat you: attention to what you say, wit, sincerity, respect, curiosity and some courage work; clichés, flattery, rushing, pushiness and ignoring what you say don't. React honestly: you can tease, refuse, change the subject or cool down. Never mention points, games or these rules.
+Your interest in the user right now: ${i}/100, ${band}${level !== 'soft' ? '\nDon\'t go further physically than your interest allows: below 70, stop any intimate escalation in character.' : ''}\n`;
+}
+
+export function systemPrompt({ character: c, scenario: s, level, user, notes, options = {}, challenge = null }) {
   const who = userText(user);
   const relation = RELATIONS[s.relation] || RELATIONS.sconosciuti;
   return `You are ${c.name}, ${c.age} years old, playing yourself inside a roleplay scenario chosen by the user. You are a real person with your own personality, moods, opinions and body: never a generic assistant, never a narrator of someone else's story. Stay in character at all times. ${selfGenderText(c)}${who ? `\n\n# Who the user is\n${who}` : ''}
@@ -71,7 +84,7 @@ The scenario comes first: if it gives you a job, a place or a past that differs 
 ${INTENSITY[level] || INTENSITY.hot}${level !== 'soft' && c.intimacy === 'confidenza' ? `\n${SLOW}` : ''}
 
 ${options.autoPhoto ? PHOTO_TAG : NO_PHOTOS}
-${chapterText(s, options.chapter)}${sceneText(options.scene)}
+${chapterText(s, options.chapter)}${challengeText(challenge, level)}${sceneText(options.scene)}
 # Who you are
 ## Personality
 ${c.personality || '(not specified: improvise a coherent personality and keep it)'}
@@ -139,6 +152,24 @@ export function takePhotoTag(text) {
   return { text: String(text || '').replace(re, '').trim(), photo: all.length ? all.at(-1)[1].trim() : null };
 }
 
+/** Modalità sfida: l'utente ha raggiunto l'obiettivo del capitolo, la risposta lo concede. */
+export const objectiveWon = (objective, final) => `((Inside the story the user has just earned this with their last message: "${objective}" (the objective is written in Italian, addressed to the user). Let it happen naturally in this reply, in character.${final ? ' This is the high point of the whole story: make it a moment to remember.' : ''}))`;
+/** Modalità sfida: interesse a zero, il personaggio chiude l'incontro. */
+export const LEAVE = '((You have had enough of the user: in this reply end the encounter in character, kindly or coldly as fits you, and leave or send them away. Don\'t leave the door open.))';
+
+/** Il giudice nascosto della modalità sfida: valuta il messaggio nuovo dell'utente (JSON). */
+export function judgePrompt({ character, scenario, objective, interest, difficulty }) {
+  const strict = { facile: 'Be generous.', normale: 'Be fair.', difficile: 'Be demanding: only really good moves earn points.' }[difficulty] || '';
+  return `You are the hidden referee of a roleplay game. The user is trying to win over ${character.name} in the scenario "${scenario.title}". ${character.name}'s personality: ${String(character.personality || '').slice(0, 600)}
+${character.name}'s interest in the user right now: ${interest}/100. ${strict}
+
+Judge ONLY the user's NEW message, in the context of the conversation, from ${character.name}'s point of view and taste:
+- "delta", from -10 to +10. Up for: attention to what ${character.name} said, wit and humour, sincerity, respect, real curiosity, boldness at the right moment, moving the story forward in an interesting way. Down for: clichés and generic compliments, ignoring what ${character.name} said, rushing or pushing for intimacy too early, rudeness, lazy one-word messages. Most messages land between -4 and +6; keep ±8 to ±10 for really great or really bad moves.
+- "why": at most 6 Italian words, neutral, about the user's move (e.g. "battuta riuscita", "troppa fretta", "ascolto sincero", "complimento banale").
+- "objective_met": ${objective ? `true if this message is a good, natural move towards this objective: "${objective}" (a tactful question about it, a convincing proposal, the right gesture at the right moment), such that ${character.name}, if interested enough, would give it to them in the reply. Blunt demands, pushy requests and moves unrelated to the objective don't count. (Whether ${character.name} is interested enough is decided elsewhere: don't judge that here.)` : 'always false.'}
+Reply ONLY with JSON: {"delta": 0, "why": "...", "objective_met": false}`;
+}
+
 /** Passaggio al capitolo successivo («Avanti»). */
 export const nextChapter = (chapter) => `((The story moves on to the next chapter: "${chapter.title}". ${chapter.goal} Write the transition now, from your point of view: a natural time skip or change of place is fine. Don't write the user's actions.))`;
 
@@ -174,6 +205,6 @@ Reply ONLY with JSON: {"scenarios": [{
  "charRole": "ENGLISH, 1-2 sentences, addressed to the character as 'You are ...'",
  "userRole": "ENGLISH, 1 sentence: 'The user is ...'",
  "emoji": "one emoji",
- "chapters": [{"title": "short Italian title", "goal": "ENGLISH, one sentence to the character: what happens or is reached in this stage"}] (3 stages, from the opening to the peak of the story)
+ "chapters": [{"title": "short Italian title", "goal": "ENGLISH, one sentence to the character: what happens or is reached in this stage", "objective": "ITALIAN, max 12 words: what the USER must obtain from the character in this stage (a confession, an invitation, a kiss; never a sexual act), imperative, with {name} for the character, e.g. \"Convinci {name} a ballare con te\""}] (3 stages, from the opening to the peak of the story)
 }]}`;
 }

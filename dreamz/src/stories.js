@@ -6,6 +6,8 @@ import { profile } from './auth.js';
 import { capOf, normalizeScenario } from './scenarios.js';
 import { systemPrompt, buildMessages, cleanReply, OPENING, CONTINUE, suggestPrompt, scenarioIdeasPrompt, takePhotoTag, nextChapter, scenePrompt } from './prompt.js';
 import * as media from './media.js';
+import * as challenge from './challenge.js';
+import { objectiveWon, LEAVE } from './prompt.js';
 
 /**
  * Un turno di una storia: apertura, risposta, «continua» e «rigenera». Il testo arriva a pezzi (onText)
@@ -23,7 +25,7 @@ function context(story) {
   const character = source.getCharacter(story.characterId);
   if (!character) throw httpError(410, 'Il personaggio di questa storia non c\'è più in ChatBz');
   const user = profile(source.getUser(story.ownerId));
-  return { character, system: systemPrompt({ character, scenario: story.scenario, level: story.level, user, notes: story.notes, options: story.options }) };
+  return { character, system: systemPrompt({ character, scenario: story.scenario, level: story.level, user, notes: story.notes, options: story.options, challenge: challenge.state(story) }) };
 }
 
 /**
@@ -31,11 +33,10 @@ function context(story) {
  * 'chapter' (passaggio al capitolo successivo, già segnato nelle opzioni della storia).
  * Restituisce il messaggio del personaggio salvato.
  */
-export async function generate(story, mode, { onText, onWait, signal } = {}) {
+export async function generate(story, mode, { onText, onWait, onChallenge, signal } = {}) {
   if (running.has(story.id)) throw httpError(409, 'Sta già scrivendo: aspetta la risposta');
   running.add(story.id);
   try {
-    const { character, system } = context(story);
     let history = db.messages(story.id);
     let target = null;   // messaggio da riscrivere (rigenera)
     if (mode === 'regenerate') {
@@ -43,9 +44,22 @@ export async function generate(story, mode, { onText, onWait, signal } = {}) {
       if (target?.role !== 'assistant') throw httpError(400, 'Non c\'è una risposta da rigenerare');
       history = history.slice(0, -1);
     }
+    // modalità sfida: il giudice valuta il messaggio dell'utente prima della risposta, che ne tiene conto
+    let verdict = null;
+    const ch = challenge.state(story, history);
+    if (ch && ch.lost && (mode === 'reply' || mode === 'continue')) throw httpError(400, 'La storia è finita: riavvolgi il tuo ultimo messaggio per riprovare');
+    if (ch && history.at(-1)?.role === 'user' && (mode === 'reply' || mode === 'regenerate')) {
+      const character = source.getCharacter(story.characterId);
+      verdict = (mode === 'regenerate' && challenge.entryFor(story, history.at(-1).id))
+        || (character && await challenge.judge(story, { character, history, model: modelOf(story.ownerId) }));
+      if (verdict) { story = db.getStory(story.id); onChallenge?.(verdict); }
+    }
+    const { character, system } = context(story);
     const chapter = story.scenario.chapters?.[story.options?.chapter || 0];
     const extra = mode === 'opening' || (mode === 'regenerate' && !history.length) ? OPENING : mode === 'continue' ? CONTINUE
-      : mode === 'chapter' && chapter ? nextChapter(chapter) : null;
+      : mode === 'chapter' && chapter ? nextChapter(chapter)
+        : verdict?.end === 'lose' ? LEAVE
+          : verdict?.met && chapter?.objective ? objectiveWon(challenge.fill(chapter.objective, character), verdict.end === 'win') : null;
     const messages = buildMessages({ system, history, budget: config.historyChars, extra });
 
     let text = '';
@@ -81,7 +95,8 @@ function afterReply(story, message, photo) {
   const fresh = db.getStory(story.id);
   if (!fresh) return;
   const replies = db.messages(story.id).filter((m) => m.role === 'assistant');
-  if (photo && fresh.options.autoPhoto) {
+  const ch = challenge.state(fresh);
+  if (photo && fresh.options.autoPhoto && (!ch || ch.interest >= challenge.PHOTO_MIN)) {
     const recent = new Set(replies.slice(-3, -1).map((m) => m.id));
     const tooSoon = db.mediaOfStory(story.id).some((m) => m.auto && recent.has(m.messageId));
     if (!tooSoon) media.requestPhoto(fresh, { hint: photo, messageId: message.id, auto: true }).catch((e) => console.warn(`[dreamz] foto spontanea: ${e.message}`));

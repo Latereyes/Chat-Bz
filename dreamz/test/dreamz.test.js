@@ -46,7 +46,10 @@ const ollama = http.createServer((req, res) => {
     seen.push(j);
     const sys = j.messages[0].content;
     if (j.format === 'json') {
-      const content = sys.includes('Invent 3 original')
+      // giudice della sfida: «WIN» raggiunge l'obiettivo, «BOOM» è un disastro
+      const said = String(j.messages.at(-1)?.content || '');
+      const content = sys.includes('hidden referee') ? JSON.stringify(said.includes('WIN') ? { delta: 10, why: 'mossa perfetta', objective_met: true } : said.includes('BOOM') ? { delta: -10, why: 'pessima idea', objective_met: false } : { delta: 2, why: 'ok', objective_met: false })
+        : sys.includes('Invent 3 original')
         ? JSON.stringify({ scenarios: [{ title: 'Festival', tagline: 'Fango e musica.', category: 'Avventura', level: 'explicit', relation: 'amici', place: 'un festival', setting: 'A summer festival.', charRole: 'You are...', userRole: 'The user is...', emoji: '🎪' }] })
         : JSON.stringify({ replies: ['*sorrido* ciao', 'Dimmi tutto', 'E adesso?'] });
       return res.end(JSON.stringify({ message: { content }, done: true }));
@@ -212,6 +215,60 @@ test('capitoli e foto spontanee', async () => {
   story = (await call(`/api/stories/${s.id}`)).data;
   assert.equal(story.options.chapter, 2);
   assert.ok(story.scenario.chapters.every((c) => c.title && c.goal));
+});
+
+test('modalità sfida: interesse, obiettivo, finale e riprova', async () => {
+  const lines = async (r) => r.data;
+  // facile: si parte da 50, «WIN» vale +14 e raggiunge l'obiettivo
+  const s = (await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: 'treno-notte', level: 'hot', challenge: 'facile' } })).data;
+  assert.equal(s.ending, 'playing');
+  await call(`/api/stories/${s.id}/opening`, { method: 'POST' });
+  let st = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(st.options.challenge.interest, 50);
+  assert.match(st.options.challenge.objective, /Scopri perché Giulia va davvero a Parigi/);
+  assert.match(seen.at(-1).messages[0].content, /not easy to win over/);
+  assert.equal((await call(`/api/stories/${s.id}/chapter`, { method: 'POST' })).status, 400);   // obiettivo non ancora raggiunto
+  const judged = seen.length;
+  const win = await lines(await call(`/api/stories/${s.id}/messages`, { method: 'POST', body: { content: 'WIN *ti racconto un segreto*' } }));
+  const v = win.find((e) => e.type === 'challenge').verdict;
+  assert.deepEqual([v.delta, v.interest, v.met], [14, 64, true]);
+  assert.match(seen.at(-1).messages.at(-1).content, /just earned this/);
+  assert.equal(seen.length, judged + 2);   // giudice + risposta
+  await call(`/api/stories/${s.id}/regenerate`, { method: 'POST' });
+  assert.equal(seen.length, judged + 3);   // rigenerare non chiama di nuovo il giudice
+  assert.match(seen.at(-1).messages.at(-1).content, /just earned this/);
+  st = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(st.options.challenge.met, true);
+  const next = await call(`/api/stories/${s.id}/chapter`, { method: 'POST' });
+  assert.equal(next.data.at(-1).type, 'done');
+  st = (await call(`/api/stories/${s.id}`)).data;
+  assert.equal(st.options.challenge.met, false);   // capitolo nuovo, obiettivo nuovo
+  assert.match(st.options.challenge.objective, /passare la notte/);
+
+  // difficile: si parte da 30, «BOOM» vale -13; a zero se ne va
+  const h = (await call('/api/stories', { method: 'POST', body: { characterId: 'char-giulia-0001', scenarioId: 'treno-notte', level: 'hot', challenge: 'difficile' } })).data;
+  await call(`/api/stories/${h.id}/opening`, { method: 'POST' });
+  for (const n of [17, 4, 0]) {
+    const r = await call(`/api/stories/${h.id}/messages`, { method: 'POST', body: { content: 'BOOM' } });
+    assert.equal(r.data.find((e) => e.type === 'challenge').verdict.interest, n);
+  }
+  assert.match(seen.at(-1).messages.at(-1).content, /had enough/);
+  st = (await call(`/api/stories/${h.id}`)).data;
+  assert.equal(st.options.challenge.lost, true);
+  assert.equal(st.ending, 'lose');
+  const blocked = await call(`/api/stories/${h.id}/messages`, { method: 'POST', body: { content: 'ciao' } });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.data.error, /riavvolgi/);
+  st = (await call(`/api/stories/${h.id}`)).data;
+  const lastUser = st.messages.findLast((m) => m.role === 'user' && m.content === 'BOOM');
+  await call(`/api/stories/${h.id}/messages/${lastUser.id}`, { method: 'DELETE' });
+  st = (await call(`/api/stories/${h.id}`)).data;
+  assert.equal(st.options.challenge.lost, false);   // riprova: l'interesse torna com'era
+  assert.equal(st.options.challenge.interest, 4);
+  assert.equal(st.options.challenge.warn, true);
+  // spegnerla
+  const off = await call(`/api/stories/${h.id}`, { method: 'PATCH', body: { challenge: null } });
+  assert.equal(off.data.options.challenge, null);
 });
 
 test('il tetto del personaggio vale anche se la storia chiede di più', async () => {

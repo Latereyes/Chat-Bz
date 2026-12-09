@@ -292,7 +292,7 @@ function storyRow(s) {
     <div class="av">${pic(s.character)}<span class="emo">${esc(s.scenario.cover?.emoji || '✨')}</span></div>
     <div class="txt">
       <div class="t1"><b>${esc(s.character.name)}</b><span class="when">${ago(s.updatedAt)}</span></div>
-      <div class="t3">${esc(s.scenario.title)} ${levelBadge(s.level)}</div>
+      <div class="t3">${esc(s.scenario.title)} ${levelBadge(s.level)}${s.ending === 'win' ? '<span class="badge win">🏆 Conquistata</span>' : s.ending === 'lose' ? '<span class="badge lose">💔 Finita male</span>' : s.ending === 'playing' ? '<span class="badge">🎯 Sfida</span>' : ''}</div>
       <div class="t2">${s.last ? `${s.last.role === 'user' ? 'Tu: ' : ''}${esc(s.last.text)}` : 'Non ancora iniziata'}</div>
     </div>
   </div>`;
@@ -313,6 +313,13 @@ function bindLevels(el, onPick) {
   };
 }
 
+/** Modalità sfida: difficoltà (le soglie vere stanno nel server, src/challenge.js). */
+const DIFF = { facile: { label: '😊 Facile', hint: 'Si lascia conquistare in fretta' }, normale: { label: '😏 Normale', hint: 'Devi meritartela' }, difficile: { label: '😈 Difficile', hint: 'Ogni passo falso pesa' } };
+const MODE_NOTE = {
+  '': 'Il personaggio ti segue dove vuoi portare la storia.',
+  sfida: 'Il personaggio non dice sempre di sì: il suo interesse sale e scende con quello che scrivi, ogni capitolo ha un obiettivo da conquistare e, se l\'interesse arriva a zero, l\'incontro finisce.',
+};
+
 function scenarioDialog(c, s, refresh) {
   let level = s.level;
   const el = openModal(`
@@ -329,6 +336,10 @@ function scenarioDialog(c, s, refresh) {
         ${s.chapters?.length ? `<div>📖 Capitoli: ${s.chapters.map((t, i) => `<b>${i + 1}.</b> ${esc(t)}`).join(' · ')}</div>` : ''}
       </div>
       <div class="field"><span class="label">Intensità della storia</span>${levelPicker(c.cap, level)}</div>
+      <div class="field"><span class="label">Come giocare</span>
+        <div class="chips" id="mode"><button type="button" class="chip on" data-m="">📖 Storia libera</button><button type="button" class="chip" data-m="sfida">🎯 Sfida</button></div>
+        <div class="chips" id="diff" hidden>${Object.entries(DIFF).map(([k, d]) => `<button type="button" class="chip${k === 'normale' ? ' on' : ''}" data-d="${k}" title="${esc(d.hint)}">${d.label}</button>`).join('')}</div>
+        <p class="note" id="mode-note">${MODE_NOTE['']}</p></div>
       <details class="more"><summary>Cosa legge ${esc(c.name)} (in inglese, per il modello)</summary>
         <p>${esc(s.setting)}</p>${s.charRole ? `<p><b>Ruolo:</b> ${esc(s.charRole)}</p>` : ''}${s.userRole ? `<p><b>Tu:</b> ${esc(s.userRole)}</p>` : ''}</details>
       <div class="foot">
@@ -337,10 +348,27 @@ function scenarioDialog(c, s, refresh) {
       </div>
     </div>`);
   bindLevels(el, (l) => { level = l; });
+  let mode = '';
+  let diff = 'normale';
+  el.querySelector('#mode').onclick = (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    mode = b.dataset.m;
+    el.querySelectorAll('#mode .chip').forEach((x) => x.classList.toggle('on', x === b));
+    el.querySelector('#diff').hidden = !mode;
+    el.querySelector('#mode-note').textContent = mode ? `${MODE_NOTE.sfida} ${DIFF[diff].hint}.` : MODE_NOTE[''];
+  };
+  el.querySelector('#diff').onclick = (e) => {
+    const b = e.target.closest('[data-d]');
+    if (!b) return;
+    diff = b.dataset.d;
+    el.querySelectorAll('#diff .chip').forEach((x) => x.classList.toggle('on', x === b));
+    el.querySelector('#mode-note').textContent = `${MODE_NOTE.sfida} ${DIFF[diff].hint}.`;
+  };
   el.querySelector('#go').onclick = async (e) => {
     e.currentTarget.disabled = true;
     try {
-      const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level } });
+      const story = await api('/api/stories', { method: 'POST', body: { characterId: c.id, scenarioId: s.id, level, challenge: mode ? diff : null } });
       closeModal();
       location.hash = `#/s/${story.id}`;
     } catch (err) { fail(err); e.currentTarget.disabled = false; }
@@ -420,9 +448,11 @@ async function storyPage(id) {
         <div class="who"><b>${esc(c.name)}</b><span>${esc(story.scenario.cover?.emoji || '')} ${esc(story.scenario.title)} · <em id="lvl">${LEVELS[story.level]}</em><span id="chap"></span></span></div>
         <button class="icon-btn" id="menu-btn" title="Altro">⋯</button>
       </div>
+      <div class="chal" id="chal" hidden></div>
       <div class="msgs" id="msgs"><div class="msgs-inner" id="list"></div></div>
       <div class="composer">
         <div class="composer-inner">
+          <div class="lost" id="lost" hidden><span>💔 <b>L'incontro è finito:</b> ${esc(c.name)} ne ha avuto abbastanza.</span><button class="btn primary" id="retry">⤺ Riprova dal tuo ultimo messaggio</button></div>
           <div class="suggestions" id="sugg" hidden></div>
           <div class="quick">
             <button id="cont" title="Il personaggio va avanti senza aspettarti">▶ Continua</button>
@@ -564,13 +594,32 @@ async function storyPage(id) {
       <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
     el.querySelector('.gallery')?.addEventListener('click', (e) => { const t = e.target.closest('[data-g]'); if (t) showMedia(done[Number(t.dataset.g)]); });
   }
-  /** Capitolo in corso nella testata e pulsante «Avanti» per il successivo. */
+  /** Modalità sfida: interesse, obiettivo del capitolo, ultimo giudizio; a zero si può solo riprovare. */
+  let flash = null;
+  function drawChallenge() {
+    const ch = current.story.options.challenge;
+    const box = $('#chal');
+    box.hidden = !ch;
+    $('.composer').classList.toggle('ended', !!ch?.lost);
+    $('#lost').hidden = !ch?.lost;
+    if (!ch) return;
+    const mood = ch.interest >= 70 ? '😍' : ch.interest >= 45 ? '🙂' : ch.interest > 20 ? '😐' : '🥶';
+    box.innerHTML = `<div class="meter" title="Interesse di ${esc(c.name)}: ${ch.interest} su 100 (sfida ${esc(ch.label)}). La tacca è quanto serve per l'obiettivo.">
+        <span class="mood">${mood}</span><div class="track${ch.warn ? ' warn' : ''}"><i style="width:${ch.interest}%"></i><b style="left:${ch.need}%"></b></div><span class="num">${ch.interest}</span>
+        ${flash ? `<span class="delta ${flash.delta >= 0 ? 'up' : 'down'}">${flash.delta >= 0 ? '+' : ''}${flash.delta}${flash.why ? ` · ${esc(flash.why)}` : ''}</span>` : ''}</div>
+      ${ch.won ? '<div class="obj ok">🏆 Finale conquistato! Puoi continuare la storia quanto vuoi.</div>'
+        : ch.objective ? `<div class="obj${ch.met ? ' ok' : ''}">${ch.met ? '✅' : '🎯'} ${esc(ch.objective)}${ch.met ? ' <small>fatto: vai avanti con ⏭</small>' : flash?.near ? ' <small>ci sei quasi, ma serve più interesse</small>' : ''}</div>` : ''}
+      ${ch.warn && !ch.lost ? `<div class="obj warn">⚠️ ${esc(c.name)} si sta stancando: ancora un passo falso e se ne va</div>` : ''}`;
+  }
+  /** Capitolo in corso nella testata e pulsante «Avanti» per il successivo (nella sfida, solo a obiettivo raggiunto). */
   function drawChapter() {
     const i = current.story.options.chapter || 0;
     $('#chap').textContent = chapters.length ? ` · Cap. ${i + 1}/${chapters.length}` : '';
     $('#chap').title = chapters[i] ? `${chapters[i].title}: ${chapters[i].goal}` : '';
-    const next = chapters[i + 1];
+    const ch = current.story.options.challenge;
+    const next = ch && !ch.met ? null : chapters[i + 1];
     $('#next').hidden = !next;
+    drawChallenge();
     if (next) { $('#next').textContent = `⏭ ${next.title}`; $('#next').title = `Avanti al capitolo ${i + 2}: ${next.title}`; }
   }
   function mediaDetails(x) {
@@ -630,6 +679,7 @@ async function storyPage(id) {
   /** Fa scrivere il personaggio: il testo compare man mano in una bolla nuova (o al posto della risposta rigenerata). */
   function run(path, body, { replaceLast = false } = {}) {
     $('#sugg').hidden = true;
+    if (!replaceLast) flash = null;
     busy(true);
     let bubble = null;
     let text = '';
@@ -665,6 +715,14 @@ async function storyPage(id) {
         (bubble.lastElementChild || bubble).insertAdjacentHTML('beforeend', '<span class="cursor"></span>');   // il cursore in fondo all'ultima riga
         const m = $('#msgs');
         if (m.scrollHeight - m.scrollTop - m.clientHeight < 160) scrollDown();
+      } else if (evt.type === 'challenge') {
+        const ch = current.story.options.challenge;
+        flash = evt.verdict;
+        if (ch) {
+          Object.assign(ch, { interest: evt.verdict.interest, warn: evt.verdict.interest <= 20, met: ch.met || evt.verdict.met });
+          drawChallenge();
+          if (evt.verdict.met) toast(evt.verdict.end === 'win' ? '🏆 Finale conquistato!' : '✅ Obiettivo raggiunto!');
+        }
       } else if (evt.type === 'done') {
         const msgs = current.story.messages;
         if (replaceLast) msgs[msgs.length - 1] = evt.message; else msgs.push(evt.message);
@@ -704,6 +762,20 @@ async function storyPage(id) {
   $('#cont').onclick = () => run(`/api/stories/${encodeURIComponent(id)}/continue`);
   $('#photo').onclick = photoDialog;
   $('#next').onclick = () => run(`/api/stories/${sid}/chapter`);
+  $('#retry').onclick = async () => {
+    const m = current.story.messages.findLast((x) => x.role === 'user');
+    if (!m) return;
+    try {
+      await api(`/api/stories/${sid}/messages/${m.id}`, { method: 'DELETE' });
+      flash = null;
+      Object.assign(current.story, (({ messages, media, options }) => ({ messages, media, options }))(await api(`/api/stories/${sid}`)));
+      input.value = m.content;
+      render();
+      drawChapter();
+      input.focus();
+      toast('Riscrivi la tua mossa: il suo interesse è tornato com\'era');
+    } catch (err) { fail(err); }
+  };
   $('#video').onclick = () => videoDialog();
   $('#sug').onclick = async (e) => {
     const b = e.currentTarget;
@@ -760,7 +832,10 @@ async function storyPage(id) {
         const gone = new Set(current.story.messages.map((x) => x.id));
         current.story.media = current.story.media.filter((x) => gone.has(x.messageId));
         if (m.role === 'user' && !input.value) input.value = m.content;
+        try { current.story.options = (await api(`/api/stories/${sid}`)).options; } catch {}
+        flash = null;
         render();
+        drawChapter();
       }
     } catch (err) { fail(err); }
   };
@@ -771,6 +846,7 @@ async function storyPage(id) {
     if (old) { old.remove(); return; }
     $('.story').insertAdjacentHTML('beforeend', `<div class="menu">
       <button data-m="notes">📝 Cose da ricordare</button>
+      <button data-m="challenge">🎯 Sfida: ${current.story.options.challenge ? esc(current.story.options.challenge.label) : 'spenta'}</button>
       ${mediaInfo.photo ? `<button data-m="auto">${current.story.options.autoPhoto ? '✅' : '⬜'} Foto spontanee di ${esc(c.name)}</button>` : ''}
       <button data-m="gallery">🖼 Galleria della storia</button>
       ${current.story.options.scene ? '<button data-m="scene">🧭 Dove siete adesso</button>' : ''}
@@ -786,6 +862,25 @@ async function storyPage(id) {
       menu.remove();
       if (k === 'char') location.hash = `#/c/${c.id}`;
       else if (k === 'gallery') storyGallery();
+      else if (k === 'challenge') {
+        const now = current.story.options.challenge?.difficulty || '';
+        const el = openModal(`<div class="inner"><h3>🎯 Modalità sfida</h3><p class="sub">${MODE_NOTE.sfida}</p>
+          <div class="chips" id="cd"><button class="chip${now ? '' : ' on'}" data-d="">📖 Spenta</button>${Object.entries(DIFF).map(([k2, d]) => `<button class="chip${k2 === now ? ' on' : ''}" data-d="${k2}" title="${esc(d.hint)}">${d.label}</button>`).join('')}</div>
+          <p class="note">Cambiarla fa ripartire l'interesse da capo.</p>
+          <div class="foot"><button class="btn" data-close>Chiudi</button></div></div>`);
+        el.querySelector('#cd').onclick = async (ev2) => {
+          const b = ev2.target.closest('[data-d]');
+          if (!b || b.dataset.d === now) return;
+          try {
+            const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { challenge: b.dataset.d || null } });
+            current.story.options = r.options;
+            flash = null;
+            closeModal();
+            drawChapter();
+            toast(b.dataset.d ? `Sfida ${DIFF[b.dataset.d].label}: conquistala!` : 'Sfida spenta: storia libera');
+          } catch (err) { fail(err); }
+        };
+      }
       else if (k === 'auto') {
         try {
           const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { autoPhoto: !current.story.options.autoPhoto } });
