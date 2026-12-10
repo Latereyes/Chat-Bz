@@ -83,9 +83,9 @@ class GpuArbiter extends EventEmitter {
       let lease = null;
       try {
         let notified = false;
-        // la voce chiede il turno come 'none': il posto lo fa l'app, così Gemma 12B resta caricata
+        // per la voce ('tts') l'agent fa scaricare la voce di Japonika e ComfyUI, e tiene Gemma 12B se ci sta
         lease = await agent.acquire({
-          who: who === 'tts' ? 'none' : who, label, priority,
+          who, label, priority,
           onWait: (r) => {
             const other = r.active ? `${APP_NAMES[r.active.app] || r.active.app}: ${r.active.label}` : 'altre app in coda';
             this.active = { who, label, phase: `In attesa della GPU (${other})` };
@@ -94,7 +94,7 @@ class GpuArbiter extends EventEmitter {
           },
         });
         if (lease) {
-          if (who !== 'none' && who !== 'tts') this.owner = who;
+          if (who !== 'none') this.owner = who;
           this.shared = true;
           if (who === 'tts') await this.#roomForVoice();
         } else {

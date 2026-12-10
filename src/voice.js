@@ -21,11 +21,13 @@ import { fileURLToPath } from 'node:url';
  * la prima volta che serve. Sulla GPU passa dall'arbitro come 'tts'.
  *
  * Voce e Gemma 12B insieme (prova sul PC 2026-12-10: voce ~4,8 GB, Gemma 12B 7,4 GB + contesto, su ~15,6 GB
- * utilizzabili): per la voce si libera ComfyUI, ma Ollama solo se il modello caricato è grande (Gemma 26B, Qwen 27B).
+ * utilizzabili; misurato insieme: picco 15,15 GB, niente in RAM condivisa, voce 2,1 s per secondo, Gemma resta al
+ * 100% in GPU e riparte senza ricaricarsi. Con Gemma a 32k di contesto il margine sparisce): per la voce si libera ComfyUI, ma Ollama solo se il modello caricato è grande (Gemma 26B, Qwen 27B).
  * Dopo la lettura la voce resta caricata (si scarica da sola dopo qualche minuto fermo, vedi server.py), così
  * un altro «Ascolta» parte subito; prima di ComfyUI o di un modello grande di Ollama la si scarica (makeRoomFor).
- * All'agent del PC la voce chiede il turno come 'none': il passaggio lo fa l'app, perché l'agent per 'tts'
- * scaricherebbe sempre anche Ollama.
+ * All'agent del PC la voce chiede il turno come 'tts': l'agent fa scaricare la voce di Japonika (prova sul PC
+ * 2026-12-10: 3,8 GB, con le nostre e Gemma non ci starebbe) e ComfyUI, e tiene Ollama se il modello ci sta.
+ * L'app ricontrolla comunque (roomForVoice), anche con un agent vecchio o spento.
  */
 const env = process.env;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

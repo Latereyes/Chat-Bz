@@ -61,9 +61,9 @@ export function withGpu(labelText, fn, { onWait, who = 'ollama', priority = 'hig
   if (busy) onWait?.(who === 'comfy' ? 'In fila dopo gli altri lavori di Dreamz' : 'Un’altra risposta di Dreamz è in corso');
   busy++;
   const job = tail.then(async () => {
-    // la voce chiede il turno come 'none' e si fa posto da sola: così Gemma 12B resta caricata (../../src/voice.js)
+    // voce ('tts'): l'agent fa posto (voce di Japonika, ComfyUI); qui si ricontrolla per Ollama (../../src/voice.js)
     const lease = await agent.acquire({
-      who: who === 'tts' ? 'none' : who, label: `Dreamz: ${labelText}`, priority,
+      who, label: `Dreamz: ${labelText}`, priority,
       onWait: (r) => onWait?.(r.active ? `GPU occupata (${r.active.app}: ${r.active.label})` : 'In fila per la GPU'),
     });
     if (!lease) await switchTo(who);
