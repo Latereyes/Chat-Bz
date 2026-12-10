@@ -522,7 +522,7 @@ async function storyPage(id) {
       inner = `<div class="mstate"><span class="spinner"></span><span>${esc(label)}</span>${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
     }
     return `<figure class="mcard ${esc(x.status)}${vid ? ' vid' : ''}" data-media="${esc(x.id)}" data-sig="${esc(sig(x))}" style="aspect-ratio:${x.width || 3} / ${x.height || 4}">${inner}
-      <figcaption><span>${x.auto ? '✨' : ''}${vid ? `🎬 ${x.seconds || ''}s` : '📷'}${x.level ? ` · ${PHOTO_LV[x.level]}` : ''}</span><span class="mtools">
+      <figcaption><span title="${x.auto ? esc(`Foto automatica${x.autoWhy ? `: ${x.autoWhy}` : ''}`) : ''}">${x.auto ? '✨' : ''}${vid ? `🎬 ${x.seconds || ''}s` : '📷'}${x.level ? ` · ${PHOTO_LV[x.level]}` : ''}</span><span class="mtools">
         ${x.status === 'done' && !vid && mediaInfo.video ? '<button data-mact="animate" title="Fanne un video">🎬</button>' : ''}
         ${x.status === 'done' && vid && mediaInfo.video ? '<button data-mact="extend" title="Continua il video">⏩</button>' : ''}
         <button data-mact="info" title="Dettagli">ⓘ</button>
@@ -889,7 +889,7 @@ async function storyPage(id) {
     $('.story').insertAdjacentHTML('beforeend', `<div class="menu">
       <button data-m="notes">📝 Cose da ricordare</button>
       <button data-m="challenge">🎯 Sfida: ${current.story.options.challenge ? esc(current.story.options.challenge.label) : 'spenta'}</button>
-      ${mediaInfo.photo ? `<button data-m="auto">${current.story.options.autoPhoto ? '✅' : '⬜'} Foto spontanee di ${esc(c.name)}</button>` : ''}
+      ${mediaInfo.photo ? `<button data-m="auto">${current.story.options.autoPhoto ? '✅' : '⬜'} Foto automatiche nei momenti chiave</button>` : ''}
       <button data-m="gallery">🖼 Galleria della storia</button>
       ${current.story.options.scene ? '<button data-m="scene">🧭 Dove siete adesso</button>' : ''}
       <button data-m="level">🔥 Intensità</button>
@@ -927,7 +927,7 @@ async function storyPage(id) {
         try {
           const r = await api(`/api/stories/${sid}`, { method: 'PATCH', body: { autoPhoto: !current.story.options.autoPhoto } });
           current.story.options = r.options;
-          toast(r.options.autoPhoto ? `${c.name} ti manderà una foto quando il momento lo merita` : 'Foto spontanee spente');
+          toast(r.options.autoPhoto ? 'Foto automatiche accese: arrivano da sole nei momenti chiave della storia' : 'Foto automatiche spente: le chiedi tu con il pulsante');
         } catch (err) { fail(err); }
       } else if (k === 'scene') {
         const sc = current.story.options.scene;

@@ -222,7 +222,7 @@ app.get('/api/stories/:id', wrap(async (req, res) => {
 }));
 
 /** Opzioni della storia che vede il browser (il ricordo della scena solo da leggere). */
-const publicOptions = (s) => ({ autoPhoto: !!s.options?.autoPhoto, chapter: s.options?.chapter || 0, scene: s.options?.scene || null,
+const publicOptions = (s) => ({ autoPhoto: s.options?.autoPhoto !== false, chapter: s.options?.chapter || 0, scene: s.options?.scene || null,
   challenge: challenge.publicState(s, source.getCharacter(s.characterId)) });
 
 app.patch('/api/stories/:id', wrap(async (req, res) => {

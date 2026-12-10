@@ -79,7 +79,7 @@ export async function generate(story, mode, { onText, onWait, onChallenge, signa
       const variants = target.variants.length ? target.variants : [target.content];
       saved = db.setMessage(story.id, target.id, reply, { variants: [...variants, reply] });
     } else saved = db.addMessage(story.id, 'assistant', reply);
-    afterReply(story, saved, photo);
+    afterReply(story, saved, photo, mode);
     return saved;
   } finally {
     running.delete(story.id);
@@ -87,21 +87,68 @@ export async function generate(story, mode, { onText, onWait, onChallenge, signa
 }
 
 /**
- * Dopo una risposta, in sottofondo: la foto spontanea (se il personaggio l'ha chiesta con l'etichetta e la storia
- * le permette, non due di fila) e il ricordo della scena ogni SCENE_EVERY risposte.
+ * Dopo una risposta, in sottofondo: la foto automatica nei momenti chiave e il ricordo della scena ogni SCENE_EVERY
+ * risposte (se cambiano posto o vestiti, anche quello è un momento chiave).
  */
 const SCENE_EVERY = 3;
-function afterReply(story, message, photo) {
+function afterReply(story, message, photo, mode) {
   const fresh = db.getStory(story.id);
   if (!fresh) return;
   const replies = db.messages(story.id).filter((m) => m.role === 'assistant');
-  const ch = challenge.state(fresh);
-  if (photo && fresh.options.autoPhoto && (!ch || ch.interest >= challenge.PHOTO_MIN)) {
-    const recent = new Set(replies.slice(-3, -1).map((m) => m.id));
-    const tooSoon = db.mediaOfStory(story.id).some((m) => m.auto && recent.has(m.messageId));
-    if (!tooSoon) media.requestPhoto(fresh, { hint: photo, messageId: message.id, auto: true }).catch((e) => console.warn(`[dreamz] foto spontanea: ${e.message}`));
+  if (mode !== 'regenerate') autoPhoto(fresh, message, keyMoment(fresh, message, { mode, tag: photo }));
+  if (replies.length - (fresh.options.scene?.at || 0) >= SCENE_EVERY) {
+    const prev = fresh.options.scene;
+    refreshScene(fresh).then((scene) => {
+      if (mode === 'regenerate' || !sceneChanged(prev, scene)) return;
+      const now = db.getStory(story.id);
+      if (now) autoPhoto(now, message, { why: 'scena nuova', hint: '' });
+    }).catch((e) => console.warn(`[dreamz] ricordo della scena: ${e.message}`));
   }
-  if (replies.length - (fresh.options.scene?.at || 0) >= SCENE_EVERY) refreshScene(fresh).catch((e) => console.warn(`[dreamz] ricordo della scena: ${e.message}`));
+}
+
+/**
+ * Foto automatiche (Andrea, 2026-12-09: le foto andavano sempre chieste). Interruttore per storia, acceso se non spento.
+ * Momenti chiave: l'apertura, un capitolo nuovo, la scena che sale di filtro, una posizione nuova in esplicito,
+ * un cambio di posto o di vestiti, o la foto chiesta dal personaggio con l'etichetta.
+ */
+export const AUTO_GAP = 3;   // risposte minime tra due foto (anche fatte a mano), tranne l'apertura
+const RANK = { neutral: 0, sensual: 1, explicit: 2 };
+export const autoOn = (story) => story.options?.autoPhoto !== false;
+
+/** Il momento chiave di questa risposta: { why, hint } o null. */
+export function keyMoment(story, message, { mode, tag } = {}) {
+  if (mode === 'opening') return { why: 'inizio della storia', hint: 'the opening moment of the story: how she appears to the viewer right now' };
+  if (mode === 'chapter') return { why: 'capitolo nuovo', hint: '' };
+  if (tag) return { why: 'scelta del personaggio', hint: tag };
+  let now;
+  try { now = media.momentOf(story, message.id); } catch { return null; }
+  const last = db.mediaOfStory(story.id).findLast((m) => m.type === 'image' && m.status !== 'error' && m.status !== 'cancelled');
+  if (RANK[now.level] > RANK[last?.level || 'neutral']) return { why: now.level === 'explicit' ? 'la scena si accende' : 'la scena si scalda', hint: '' };
+  if (now.pose && now.pose !== last?.pose) return { why: 'posizione nuova', hint: '' };
+  return null;
+}
+
+/** Posto o vestiti diversi davvero (Gemma riscrive le stesse cose con parole diverse: conta quante parole restano). */
+const words = (t) => new Set(String(t || '').toLowerCase().match(/[a-z\u00c0-\u024f]{4,}/g) || []);
+function differs(a, b) {
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return false;
+  const shared = [...A].filter((w) => B.has(w)).length;
+  return shared / Math.min(A.size, B.size) < 0.34;
+}
+export const sceneChanged = (prev, next) => !!(prev && next && (differs(prev.place, next.place) || differs(prev.outfit, next.outfit)));
+
+function autoPhoto(story, message, moment) {
+  if (!moment || !autoOn(story)) return;
+  const ch = challenge.state(story);
+  if (ch && ch.interest < challenge.PHOTO_MIN) return;
+  const all = db.mediaOfStory(story.id);
+  if (all.some((m) => ['engineering', 'queued', 'running'].includes(m.status))) return;
+  const replies = db.messages(story.id).filter((m) => m.role === 'assistant').map((m) => m.id);
+  const lastAt = all.reduce((n, m) => Math.max(n, replies.indexOf(m.messageId)), -1);
+  if (lastAt >= 0 && replies.indexOf(message.id) - lastAt < AUTO_GAP && moment.why !== 'inizio della storia') return;
+  media.requestPhoto(story, { hint: moment.hint, messageId: message.id, auto: true, autoWhy: moment.why })
+    .catch((e) => console.warn(`[dreamz] foto automatica (${moment.why}): ${e.message}`));
 }
 
 /**
@@ -118,7 +165,7 @@ export async function refreshScene(story, { force = false } = {}) {
   const text = msgs.slice(-8).map((m) => `${m.role === 'user' ? 'USER' : character.name.toUpperCase()}: ${m.content.slice(0, 1500)}`).join('\n\n');
   const out = await llm.withGpu('ricordo della scena', () => llm.complete({
     model: modelOf(story.ownerId), format: 'json', options: { temperature: 0.2 },
-    messages: [{ role: 'system', content: scenePrompt({ character, previous: prev && { place: prev.place, outfit: prev.outfit, activity: prev.activity } }) }, { role: 'user', content: text }],
+    messages: [{ role: 'system', content: scenePrompt({ character, scenario: story.scenario, previous: prev && { place: prev.place, outfit: prev.outfit, activity: prev.activity } }) }, { role: 'user', content: text }],
   }), { priority: 'low' });
   const j = llm.parseJson(out) || {};
   const clip = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 200);
