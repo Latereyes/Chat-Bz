@@ -7,7 +7,8 @@
 #   POST /unload                                           libera la VRAM (lo chiede l'app quando restituisce la GPU)
 #   GET  /health
 #
-# Prova sul PC 2026-12-10 (CLAUDE-globale.md): ~2,2 s per ogni secondo di audio, 1.7B ~4 GB di VRAM.
+# Prova sul PC 2026-12-10: VoiceDesign e Base 1.7B ~2,8 s per ogni secondo di audio, caricamento 6-8 s, Base ~4,8 GB di VRAM.
+# Italiano ritrascritto da Whisper parola per parola. Il primo download su Windows può fallire per i symlink (WinError 1314).
 # Per questo i testi lunghi si spezzano in frasi e si generano insieme (in lotti): è il modo per andare più veloci
 # con Transformers. I due modelli (Design e Base) non si tengono insieme: si carica quello che serve.
 import json, os, re, sys, threading, time, traceback
@@ -167,7 +168,7 @@ if __name__ == "__main__":
         # Prova senza server: python server.py --prova "descrizione" "testo" → prova-voce.wav e prova-ripetuta.wav
         desc, text = sys.argv[2], sys.argv[3]
         ref = os.path.abspath("prova-voce.wav")
-        intro = "Ciao, finalmente ci sentiamo. Oggi è stata una giornata lunghissima, ma adesso sono qui e ho proprio voglia di parlare con te."
+        intro = "Ciao, finalmente ci sentiamo! Oggi è stata una giornata lunghissima, sai? Ma adesso sono qui, e ho proprio voglia di parlare con te."   # = REF_TEXT di voice.js
         print(design({"text": intro, "instruct": desc, "out": ref}))
         print(speak({"segments": [{"text": text, "ref_audio": ref, "ref_text": intro}], "out": os.path.abspath("prova-ripetuta.wav")}))
         sys.exit(0)

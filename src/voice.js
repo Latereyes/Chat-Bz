@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 /**
  * Voci dei personaggi (messaggi vocali, pulsante «Ascolta») con Qwen3-TTS, per ChatBz e Dreamz.
  *
- * Qwen3-TTS è troppo lento per una telefonata (prova sul PC 2026-12-10: ~2,2 s per ogni secondo di audio),
+ * Qwen3-TTS è troppo lento per una telefonata (prova sul PC 2026-12-10: ~2,8 s per ogni secondo di audio),
  * quindi l'audio si crea quando lo chiedi e poi resta salvato. Ogni personaggio ha una voce sua:
  *  1. la prima volta il modello VoiceDesign la inventa dalla descrizione della scheda (campo «Voce», in inglese)
  *     leggendo una frase fissa: è il «riferimento», salvato in data/voci/;
@@ -30,7 +30,7 @@ export const VOICE = {
   python: env.VOICE_PYTHON || 'C:\\AI\\tts-prova\\venv\\Scripts\\python.exe',
   script: path.join(root, 'tools', 'voce', 'server.py'),
   language: 'Italian',
-  maxChars: 1500,           // oltre, si legge solo l'inizio (2,2 s per secondo: un messaggio lunghissimo vorrebbe minuti)
+  maxChars: 1500,           // oltre, si legge solo l'inizio (2,8 s per secondo: un messaggio lunghissimo vorrebbe minuti)
 };
 
 // Frase letta dalla voce inventata: varia (domanda, pausa, entusiasmo) perché il riferimento è il modello
