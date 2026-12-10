@@ -4,7 +4,8 @@
 #   POST /design  {text, instruct, language, out}           VoiceDesign: inventa la voce dalla descrizione → wav di riferimento
 #   POST /speak   {segments: [{text, ref_audio, ref_text}], language, out}
 #                                                          Base: ripete la voce del riferimento (una per pezzo, per le chat a due)
-#   POST /unload                                           libera la VRAM (lo chiede l'app quando restituisce la GPU)
+#   POST /unload                                           libera la VRAM (prima di ComfyUI o di un modello grande di Ollama;
+#                                                          da solo dopo VOICE_IDLE_SEC secondi senza letture)
 #   GET  /health
 #
 # Prova sul PC 2026-12-10: VoiceDesign e Base 1.7B ~2,8 s per ogni secondo di audio, caricamento 6-8 s, Base ~4,8 GB di VRAM.
@@ -25,10 +26,11 @@ MODELS = {
     "base": os.environ.get("VOICE_BASE_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
 }
 BATCH = int(os.environ.get("VOICE_BATCH", "6"))      # frasi generate insieme
+IDLE = int(os.environ.get("VOICE_IDLE_SEC", "180"))   # dopo tanti secondi senza letture il modello si scarica da solo
 CHUNK = 220                                          # caratteri massimi per pezzo
 
 lock = threading.Lock()   # una generazione alla volta
-state = {"kind": None, "model": None, "prompts": {}}
+state = {"kind": None, "model": None, "prompts": {}, "used": 0.0}
 
 
 def log(msg):
@@ -140,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self.reply(200, {"ok": True, "loaded": state["kind"]})
+            return self.reply(200, {"ok": True, "loaded": state["kind"], "busy": lock.locked()})
         self.reply(404, {"error": "sconosciuto"})
 
     def do_POST(self):
@@ -148,12 +150,15 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
             with lock:
-                if self.path == "/design":
-                    return self.reply(200, design(body))
-                if self.path == "/speak":
-                    return self.reply(200, speak(body))
-                if self.path == "/unload":
-                    return self.reply(200, {"unloaded": unload()})
+                try:
+                    if self.path == "/design":
+                        return self.reply(200, design(body))
+                    if self.path == "/speak":
+                        return self.reply(200, speak(body))
+                    if self.path == "/unload":
+                        return self.reply(200, {"unloaded": unload()})
+                finally:
+                    state["used"] = time.time()   # il conto per lo scaricamento automatico parte dalla fine
             self.reply(404, {"error": "sconosciuto"})
         except Exception as e:
             traceback.print_exc()
@@ -172,5 +177,16 @@ if __name__ == "__main__":
         print(design({"text": intro, "instruct": desc, "out": ref}))
         print(speak({"segments": [{"text": text, "ref_audio": ref, "ref_text": intro}], "out": os.path.abspath("prova-ripetuta.wav")}))
         sys.exit(0)
+    def idle_unload():
+        # La voce resta caricata tra un «Ascolta» e l'altro (accanto a Gemma 12B ci sta), ma non per sempre
+        while True:
+            time.sleep(15)
+            if state["model"] is not None and time.time() - state["used"] > IDLE and lock.acquire(blocking=False):
+                try:
+                    if time.time() - state["used"] > IDLE:
+                        unload()
+                finally:
+                    lock.release()
+    threading.Thread(target=idle_unload, daemon=True).start()
     log(f"servizio voce su http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

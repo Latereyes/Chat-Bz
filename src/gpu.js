@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import * as ollama from './ollama.js';
 import * as comfy from './comfy.js';
 import * as agent from './gpu-agent.js';
+import * as voice from './voice.js';
 
 const APP_NAMES = { chatbz: 'ChatBz', localai: 'LocalAI', agent: 'agent del PC' };
 
@@ -44,17 +45,24 @@ class GpuArbiter extends EventEmitter {
       this.#emit();
       await ollama.unloadAll();
     } else if (who === 'tts') {
-      // voce (Qwen3-TTS, ~4 GB): via tutti e due; il modello della voce lo scarica voice.js alla fine
       this.active = { ...this.active, phase: 'Libero la VRAM per la voce…' };
       this.#emit();
-      await ollama.unloadAll().catch(() => {});
-      if (await comfy.isUp()) await comfy.freeVram().catch(() => {});
+      await this.#roomForVoice();
     } else {
       this.active = { ...this.active, phase: 'Libero la VRAM da ComfyUI…' };
       this.#emit();
       if (await comfy.isUp()) await comfy.freeVram();
     }
     this.owner = who;
+  }
+
+  // Voce: via ComfyUI, Ollama solo se il modello caricato non le sta accanto (vedi voice.js)
+  #roomForVoice() {
+    return voice.roomForVoice({
+      ollamaLoaded: () => ollama.loaded(),
+      unloadOllama: () => ollama.unloadAll(),
+      freeComfy: async () => { if (await comfy.isUp()) await comfy.freeVram(); },
+    });
   }
 
   /**
@@ -75,8 +83,9 @@ class GpuArbiter extends EventEmitter {
       let lease = null;
       try {
         let notified = false;
+        // la voce chiede il turno come 'none': il posto lo fa l'app, così Gemma 12B resta caricata
         lease = await agent.acquire({
-          who, label, priority,
+          who: who === 'tts' ? 'none' : who, label, priority,
           onWait: (r) => {
             const other = r.active ? `${APP_NAMES[r.active.app] || r.active.app}: ${r.active.label}` : 'altre app in coda';
             this.active = { who, label, phase: `In attesa della GPU (${other})` };
@@ -85,11 +94,14 @@ class GpuArbiter extends EventEmitter {
           },
         });
         if (lease) {
-          if (who !== 'none') this.owner = who;
+          if (who !== 'none' && who !== 'tts') this.owner = who;
           this.shared = true;
+          if (who === 'tts') await this.#roomForVoice();
         } else {
           await this.#switchTo(who);
         }
+        // la voce resta caricata tra un «Ascolta» e l'altro: foto e video vogliono tutta la scheda
+        if (who === 'comfy') await voice.makeRoomFor('comfy').catch(() => {});
         this.active = { who, label };
         this.#emit();
         return await fn();
@@ -106,6 +118,7 @@ class GpuArbiter extends EventEmitter {
   /** Libera la VRAM su richiesta dell'utente (tramite l'agent se c'è, al suo turno). */
   async release() {
     if (await agent.free()) {
+      await voice.unload();
       this.owner = null;
       this.#emit();
       return;
@@ -113,6 +126,7 @@ class GpuArbiter extends EventEmitter {
     return this.run('none', 'Liberazione VRAM', async () => {
       await ollama.unloadAll().catch(() => {});
       if (await comfy.isUp()) await comfy.freeVram().catch(() => {});
+      await voice.unload();
       this.owner = null;
     });
   }

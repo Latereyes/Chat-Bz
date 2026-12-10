@@ -1,4 +1,5 @@
 import config from './config.js';
+import * as voice from './voice.js';
 
 // Modello che Ollama sta usando (o ha appena usato): l'arbitro della GPU lo mostra al posto di «Gemma»
 const watchers = new Set();
@@ -98,6 +99,19 @@ export async function loaded() {
   return models;
 }
 
+/** Byte che il modello occupa (o occuperà) in VRAM: da /api/ps se è già caricato, altrimenti file + contesto. */
+export async function vramOf(model) {
+  const name = model.includes(':') ? model : `${model}:latest`;
+  const on = (await loaded()).find((m) => m.name === name || m.model === name);
+  if (on) return on.size_vram || on.size;
+  const { models = [] } = await api('/api/tags');
+  const m = models.find((x) => x.name === name || x.model === name);
+  return m ? m.size + voice.VOICE.ctxGb * 1024 ** 3 : Infinity;
+}
+
+/** Prima di usare un modello: se la voce è caricata e lui non le sta accanto (Gemma 26B, Qwen 27B), via la voce. */
+const roomFor = (model) => voice.makeRoomFor('ollama', { model, size: vramOf }).catch(() => {});
+
 /** Scarica tutti i modelli dalla VRAM e attende che siano davvero usciti. */
 export async function unloadAll({ timeoutMs = 15000 } = {}) {
   let models = await loaded();
@@ -117,6 +131,7 @@ export async function unloadAll({ timeoutMs = 15000 } = {}) {
  */
 export async function chat({ model, messages, tools, think = false, options = {}, signal, onChunk = () => {} }) {
   use(model || config.ollama.model);
+  await roomFor(model || config.ollama.model);
   const res = await fetch(base + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -158,6 +173,7 @@ export async function chat({ model, messages, tools, think = false, options = {}
 /** Richiesta breve non in streaming (titoli, ecc.). */
 export async function complete({ model, messages, options = {}, format, timeout = 60000 }) {
   use(model || config.ollama.model);
+  await roomFor(model || config.ollama.model);
   const j = await api('/api/chat', {
     model: model || config.ollama.model,
     messages,

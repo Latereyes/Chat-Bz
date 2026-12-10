@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spokenText, speakerTurns, voiceDescription, voiceKey, audioName, samplePath, once } from '../src/voice.js';
+import { spokenText, speakerTurns, voiceDescription, voiceKey, audioName, samplePath, once, fitsWith, roomForVoice, makeRoomFor } from '../src/voice.js';
 import { normalizeCard } from '../src/characters.js';
 
 test('voce: si leggono solo le parole dette, non le azioni né le emoji', () => {
@@ -89,4 +89,44 @@ test('voce: l\'errore arriva anche a chi richiede dopo un «pending»', async ()
   fail();
   await new Promise((r) => setTimeout(r, 10));
   await assert.rejects(once(out, make, 20), /GPU piena/);
+});
+
+const GB = 1024 ** 3;
+
+test('voce e Gemma 12B insieme: la voce ci sta accanto a Gemma 12B, non a Gemma 26B', () => {
+  assert.equal(fitsWith(9.5 * GB), true);     // Gemma 12B con il contesto
+  assert.equal(fitsWith(13.9 * GB), false);   // Gemma 26B
+  assert.equal(fitsWith(Infinity), false);
+});
+
+test('posto per la voce: via ComfyUI, Ollama solo se il modello è grande', async () => {
+  const run = async (models) => {
+    const done = [];
+    await roomForVoice({ ollamaLoaded: async () => models, unloadOllama: async () => done.push('ollama'), freeComfy: async () => done.push('comfy') });
+    return done;
+  };
+  assert.deepEqual(await run([{ size_vram: 9 * GB }]), ['comfy']);
+  assert.deepEqual(await run([{ size_vram: 14 * GB }]), ['comfy', 'ollama']);
+  assert.deepEqual(await run([]), ['comfy']);
+});
+
+test('prima di ComfyUI o di un modello grande la voce caricata si scarica', async (t) => {
+  const calls = [];
+  let loaded = 'base';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => ({ ok: true, loaded }) };
+  });
+  const said = [];
+  t.mock.method(console, 'log', (m) => said.push(m));
+  await makeRoomFor('ollama', { model: 'gemma4-12b', size: async () => 9 * GB });
+  assert.equal(said.length, 0);   // Gemma 12B ci sta: la voce resta
+  await makeRoomFor('ollama', { model: 'gemma-26b', size: async () => 14 * GB });
+  assert.match(said.at(-1), /far posto a gemma-26b/);
+  await makeRoomFor('comfy');
+  assert.match(said.at(-1), /far posto a ComfyUI/);
+  loaded = null;
+  await makeRoomFor('comfy');     // voce non caricata: niente da fare
+  assert.equal(said.length, 2);
+  assert.ok(calls.every((u) => u.endsWith('/health')));
 });

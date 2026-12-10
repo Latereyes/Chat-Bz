@@ -18,13 +18,23 @@ import { fileURLToPath } from 'node:url';
  * Se nella scheda c'è un audio caricato da te, si usa quello al posto del riferimento inventato.
  *
  * Il modello gira in Python (tools/voce/server.py) nel venv di C:\AI\tts-prova: lo avvia questo file
- * la prima volta che serve. Sulla GPU passa dall'arbitro come 'tts' (via Ollama e ComfyUI, ~4 GB) e
- * alla fine si scarica, come chiede l'agent del PC.
+ * la prima volta che serve. Sulla GPU passa dall'arbitro come 'tts'.
+ *
+ * Voce e Gemma 12B insieme (prova sul PC 2026-12-10: voce ~4,8 GB, Gemma 12B 7,4 GB + contesto, su ~15,6 GB
+ * utilizzabili): per la voce si libera ComfyUI, ma Ollama solo se il modello caricato è grande (Gemma 26B, Qwen 27B).
+ * Dopo la lettura la voce resta caricata (si scarica da sola dopo qualche minuto fermo, vedi server.py), così
+ * un altro «Ascolta» parte subito; prima di ComfyUI o di un modello grande di Ollama la si scarica (makeRoomFor).
+ * All'agent del PC la voce chiede il turno come 'none': il passaggio lo fa l'app, perché l'agent per 'tts'
+ * scaricherebbe sempre anche Ollama.
  */
 const env = process.env;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+const GB = 1024 ** 3;
 export const VOICE = {
+  gpuGb: Number(env.GPU_VRAM_GB || 15.6),     // VRAM utilizzabile prima che Windows passi alla RAM condivisa
+  voiceGb: Number(env.VOICE_VRAM_GB || 5),     // voce (Base 1.7B) mentre parla: 4,8 GB misurati
+  ctxGb: 2,                                    // margine per il contesto di un modello di Ollama non ancora caricato
   enabled: env.VOICE !== '0',
   url: (env.VOICE_URL || 'http://127.0.0.1:8190').replace(/\/$/, ''),
   python: env.VOICE_PYTHON || 'C:\\AI\\tts-prova\\venv\\Scripts\\python.exe',
@@ -153,6 +163,42 @@ export function ensureServer({ logDir } = {}) {
 
 export const unload = () => post('/unload', {}, 30000).catch(() => {});
 
+/** Modello della voce caricato in VRAM ('design' | 'base'), o null (anche se il servizio è spento). */
+export async function loadedKind() {
+  if (!VOICE.enabled) return null;
+  try {
+    const res = await fetch(VOICE.url + '/health', { signal: AbortSignal.timeout(1500) });
+    return res.ok ? (await res.json()).loaded || null : null;
+  } catch { return null; }
+}
+
+/** La voce ci sta accanto a un modello di Ollama che occupa `bytes` in VRAM? */
+export const fitsWith = (bytes) => (Number(bytes) || 0) / GB + VOICE.voiceGb <= VOICE.gpuGb;
+
+/**
+ * Prima di un lavoro che vuole la GPU: scarica la voce se non ci sta.
+ * who 'comfy' → sempre (le foto e i video vogliono tutta la scheda); 'ollama' con model → solo se il modello
+ * è troppo grande per starle accanto. size(model) = byte in VRAM del modello (già caricato o da caricare).
+ */
+export async function makeRoomFor(who, { model, size } = {}) {
+  if (!(await loadedKind())) return;
+  if (who === 'ollama' && model && size && fitsWith(await size(model).catch(() => Infinity))) return;
+  if (who === 'ollama' && !model) return;
+  console.log(`[voce] scarico la voce per far posto a ${who === 'comfy' ? 'ComfyUI' : model}`);
+  await unload();
+}
+
+/**
+ * Posto per la voce: via ComfyUI; Ollama resta se i suoi modelli caricati le stanno accanto (Gemma 12B),
+ * altrimenti si scarica. ollamaLoaded() = [{ size_vram }] di /api/ps.
+ */
+export async function roomForVoice({ ollamaLoaded, unloadOllama, freeComfy }) {
+  await freeComfy().catch(() => {});
+  const models = await ollamaLoaded().catch(() => []);
+  const bytes = models.reduce((a, m) => a + (Number(m.size_vram) || Number(m.size) || 0), 0);
+  if (models.length && !fitsWith(bytes)) await unloadOllama().catch(() => {});
+}
+
 // ---- Riferimento e lettura ----
 
 const refPaths = (dir, key) => ({ audio: path.join(dir, `ref-${key}.wav`), text: path.join(dir, `ref-${key}.txt`) });
@@ -177,25 +223,12 @@ async function reference(dir, charId, card, { fresh = false } = {}) {
   return { audio: p.audio, text: REF_TEXT };
 }
 
-let pending = 0;
-/**
- * Esegue fn con il servizio acceso e la GPU riservata (run = l'arbitro dell'app: (fn) => gpu.run('tts', …)).
- * Alla fine scarica il modello, a meno che un'altra lettura non sia già in fila.
- */
+/** Esegue fn con il servizio acceso e la GPU riservata (run = l'arbitro dell'app: (fn) => gpu.run('tts', …)). */
 async function withVoice({ run, logDir }, fn) {
-  pending++;
-  try {
-    return await run(async () => {
-      try {
-        await ensureServer({ logDir });
-        return await fn();
-      } finally {
-        if (pending === 1) await unload();
-      }
-    });
-  } finally {
-    pending--;
-  }
+  return run(async () => {
+    await ensureServer({ logDir });
+    return fn();
+  });
 }
 
 /**
