@@ -213,6 +213,16 @@
         <label class="fld">Carattere<small>temperamento, valori, cosa desidera, cosa la ferisce, contraddizioni</small><textarea name="personality" rows="4"></textarea></label>
         <label class="fld">Vita<small>lavoro, routine, persone, cosa sta succedendo in questo periodo</small><textarea name="life" rows="3"></textarea></label>
         <label class="fld">Come parla e scrive<textarea name="speech" rows="2"></textarea></label>
+        <label class="fld">Voce<small>in inglese, per i messaggi vocali: tono, timbro, ritmo, accento (es. «low, slightly husky voice, slow and amused, soft Roman accent»). Vuota = una voce di base per età e genere</small><textarea name="voice" rows="2" maxlength="400"></textarea></label>
+        <div class="row-end cm-voice">
+          <button class="btn" type="button" id="cm-voice-suggest">Suggerisci</button>
+          <button class="btn" type="button" id="cm-voice-play">Prova voce</button>
+          <button class="btn" type="button" id="cm-voice-new" title="Inventa un'altra voce con la stessa descrizione">Un'altra</button>
+          <button class="btn" type="button" id="cm-voice-sample">Usa un tuo audio</button>
+          <button class="btn" type="button" id="cm-voice-sample-x" title="Torna alla voce inventata dalla descrizione">Togli audio</button>
+          <input type="file" id="cm-voice-file" accept=".wav,.mp3,.ogg,.flac,audio/wav,audio/mpeg,audio/ogg,audio/flac" hidden>
+        </div>
+        <p class="hint" id="cm-voice-hint"></p>
         <label class="fld">Limiti<small>cosa non le piace o non fa</small><textarea name="boundaries" rows="2"></textarea></label>
         <label class="fld">Aspetto<small>in inglese, usato per foto e video: viso, capelli, corporatura, stile</small><textarea name="look" rows="3"></textarea></label>
         <div class="cm-manual" id="cm-manual-row" hidden>

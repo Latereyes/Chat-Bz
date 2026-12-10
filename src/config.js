@@ -93,6 +93,7 @@ export default {
     data: dataDir,
     db: path.join(dataDir, 'chatbz.sqlite'),
     media: path.join(dataDir, 'media'),
+    voices: path.join(dataDir, 'voci'),       // voci dei personaggi (riferimenti e audio caricati), condivise con Dreamz
     users: path.join(dataDir, 'users.json'),
     sessions: path.join(dataDir, 'sessions.json'),
     public: path.join(root, 'public'),

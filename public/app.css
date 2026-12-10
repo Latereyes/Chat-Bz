@@ -1108,3 +1108,10 @@ button, a, .conv, .chip, .btn, .icon-btn { -webkit-tap-highlight-color: transpar
   .prof-actions .check { grid-column: 1 / -1; }
 }
 .idea textarea { min-height: 76px; }
+
+/* Voce: «Ascolta» sulle risposte (si vede sempre mentre prepara o suona) */
+.msg-tools .voice-btn.loading, .msg-tools .voice-btn.playing { color: var(--accent, var(--text)); width: auto; padding: 0 6px; gap: 4px; display: inline-flex; align-items: center; }
+.msg-ai:has(.voice-btn.loading) .msg-tools, .msg-ai:has(.voice-btn.playing) .msg-tools { opacity: 1; }
+.voice-btn .typing { transform: scale(.7); }
+.cm-voice { flex-wrap: wrap; margin-top: -4px; }
+.cm-voice [hidden] { display: none; }

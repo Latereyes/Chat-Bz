@@ -15,12 +15,13 @@ import { workflows, loadWorkflows, publicInfo, checkAvailability } from './src/w
 import * as memory from './src/memory.js';
 import * as life from './src/life.js';
 import * as studio from './src/studio.js';
-import { publicGroup } from './src/group.js';
+import { publicGroup, membersOf } from './src/group.js';
 import * as social from './src/social.js';
 import * as queue from './src/queue.js';
 import * as notify from './src/notify.js';
 import * as models from './src/models.js';
-import { publicCharacter, draftFromIdea, draftFromPhoto, PHOTO_QUESTION, normalizeCard, RELATIONS, PACES, INTIMACY, STYLES, SOCIAL_HOT } from './src/characters.js';
+import * as voice from './src/voice.js';
+import { publicCharacter, suggestVoice, draftFromIdea, draftFromPhoto, PHOTO_QUESTION, normalizeCard, RELATIONS, PACES, INTIMACY, STYLES, SOCIAL_HOT } from './src/characters.js';
 import { analyzeBody, BODY, DERIVED, FAMILIES, bodyRange, figureText, installedLoras, normalizeManual, comfyLoras } from './src/body.js';
 import { LORAS, VARIANTS } from './src/krea2.js';
 import { LORAS as VIDEO_LORAS, VARIANTS as VIDEO_VARIANTS } from './src/minimax.js';
@@ -217,7 +218,7 @@ async function withBody(card, prev, model) {
 }
 
 app.post('/api/characters', wrap(async (req, res) => {
-  const { model, avatarFile, ...body } = req.body || {};
+  const { model, avatarFile, voiceSample, ...body } = req.body || {};
   const photo = avatarFile ? await ownImage(req, avatarFile) : null;
   const c = store.create(req.user.id, await withBody(normalizeCard(body), null, model));
   if (photo) c.avatar = await copyAsAvatar(req.user.id, photo);
@@ -257,7 +258,7 @@ app.patch('/api/characters/:id', wrap(async (req, res) => {
     return res.json(withUrls(c));
   }
   const prev = c.card;
-  const { model, ...body } = req.body || {};
+  const { model, voiceSample, ...body } = req.body || {};   // l'audio della voce si cambia solo con le sue rotte
   // la bozza manda body solo per l'aspetto da cui è nata: senza, si ricalcola se l'aspetto è cambiato
   const next = normalizeCard({ ...prev, ...body, body: body.body ?? (body.look === undefined || body.look === prev.look ? prev.body : null) });
   c.card = await withBody(next, prev, model);
@@ -349,6 +350,80 @@ app.post('/api/uploads', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '1
   await fs.mkdir(path.join(config.paths.media, req.user.id), { recursive: true });
   await fs.writeFile(path.join(config.paths.media, file), req.body);
   res.json({ file, url: mediaUrl(file), width: Number(req.query.w) || 0, height: Number(req.query.h) || 0 });
+}));
+
+// ---- Voce (messaggi vocali con Qwen3-TTS, vedi src/voice.js) ----
+const voiceRun = (label) => (fn) => gpu.run('tts', label, fn);
+const voiceOpts = (label) => ({ dir: config.paths.voices, run: voiceRun(label), logDir: config.paths.data });
+
+/** «Ascolta» su una risposta: l'audio se è pronto, altrimenti { pending } e il browser richiede tra poco. */
+app.post('/api/characters/:id/messages/:messageId/voice', wrap(async (req, res) => {
+  const c = ownConv(req);
+  const m = c.messages.find((x) => x.id === req.params.messageId && x.role === 'assistant');
+  if (!m) throw httpError(404, 'Messaggio non trovato');
+  const people = c.group ? membersOf(c) : [c];
+  const turns = (c.group ? voice.speakerTurns(m.content, people.map((p) => p.card.name)) : [{ who: 0, text: voice.spokenText(m.content) }])
+    .filter((t) => t.text && people[t.who])
+    .map((t) => ({ charId: people[t.who].id, card: people[t.who].card, key: voice.voiceKey(people[t.who].id, people[t.who].card), text: t.text }));
+  if (!turns.length) throw httpError(400, 'In questo messaggio non c\'è niente da leggere');
+  const name = `${req.user.id}/${voice.audioName('voce', m.id, turns)}`;
+  const out = path.join(config.paths.media, name);
+  const r = await voice.once(out, () => voice.speak({ turns, out, ...voiceOpts(`Voce di ${c.card.name}`) }));
+  res.json(r.done ? { url: mediaUrl(name) } : { pending: true });
+}));
+
+/** «Prova voce» nella scheda: con la descrizione scritta ora (anche non salvata). fresh = «Un'altra voce». */
+app.post('/api/characters/:id/voice/preview', wrap(async (req, res) => {
+  const c = ownConv(req);
+  if (c.group) throw httpError(400, 'La voce si sceglie nella scheda di ciascun personaggio');
+  const card = { ...c.card, ...(typeof req.body?.voice === 'string' ? { voice: req.body.voice.trim().slice(0, 400) } : {}) };
+  const key = voice.voiceKey(c.id, card);
+  const file = voice.samplePath(config.paths.voices, card) || path.join(config.paths.voices, `ref-${key}.wav`);
+  const fresh = !!req.body?.fresh;
+  if (fresh && !voice.samplePath(config.paths.voices, card)) await fs.rm(file, { force: true }).catch(() => {});
+  const r = await voice.once(file, () => voice.preview({ charId: c.id, card, fresh, ...voiceOpts(`Voce di ${c.card.name}`) }));
+  res.json(r.done ? { url: `/api/characters/${c.id}/voice/file/${path.basename(file)}?v=${Date.now()}` } : { pending: true });
+}));
+
+/** File della voce (riferimento inventato o audio caricato) di un tuo personaggio. */
+app.get('/api/characters/:id/voice/file/:name', wrap(async (req, res) => {
+  const c = ownConv(req);
+  const name = req.params.name;
+  const own = name === c.card.voiceSample || /^ref-[0-9a-f]{10}\.wav$/.test(name);
+  if (!own) throw httpError(404, 'Audio non trovato');
+  res.sendFile(path.join(config.paths.voices, name), { headers: { 'Cache-Control': 'no-cache' } }, (err) => { if (err && !res.headersSent) res.sendStatus(404); });
+}));
+
+/** «Suggerisci»: Gemma descrive la voce dalla scheda (anche non ancora salvata; non salva: la scrive nel campo). */
+app.post('/api/voice/suggest', wrap(async (req, res) => {
+  const card = normalizeCard(req.body?.card || {});
+  res.json({ voice: await gpu.run('ollama', `Immagino la voce di ${card.name}`, () => suggestVoice(card, { model: req.body?.model })) });
+}));
+
+/** Audio tuo come voce del personaggio (3-20 secondi di parlato pulito). */
+// formati che il Python della voce legge senza ffmpeg (libsndfile): niente m4a o webm
+const AUDIO_TYPES = { 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/vnd.wave': 'wav', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/flac': 'flac', 'audio/x-flac': 'flac' };
+app.post('/api/characters/:id/voice/sample', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '12mb' }), wrap(async (req, res) => {
+  const c = ownConv(req);
+  if (c.group) throw httpError(400, 'La voce si sceglie nella scheda di ciascun personaggio');
+  const ext = AUDIO_TYPES[(req.headers['content-type'] || '').split(';')[0]];
+  if (!ext || !Buffer.isBuffer(req.body) || req.body.length < 1000) throw httpError(400, 'Formato non supportato: servono audio WAV, MP3, OGG o FLAC');
+  await fs.mkdir(config.paths.voices, { recursive: true });
+  const name = `campione-${c.id.replace(/[^\w-]/g, '')}-${randomUUID().slice(0, 8)}.${ext}`;
+  await fs.writeFile(path.join(config.paths.voices, name), req.body);
+  const old = c.card.voiceSample;
+  c.card = normalizeCard({ ...c.card, voiceSample: name });
+  await store.save(c, { touch: false });
+  if (old) await fs.rm(path.join(config.paths.voices, old), { force: true }).catch(() => {});
+  res.json(withUrls(c));
+}));
+app.delete('/api/characters/:id/voice/sample', wrap(async (req, res) => {
+  const c = ownConv(req);
+  const old = c.card.voiceSample;
+  c.card = normalizeCard({ ...c.card, voiceSample: '' });
+  await store.save(c, { touch: false });
+  if (old) await fs.rm(path.join(config.paths.voices, old), { force: true }).catch(() => {});
+  res.json(withUrls(c));
 }));
 
 // ---- Media ----

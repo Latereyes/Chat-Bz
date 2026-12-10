@@ -683,6 +683,47 @@ async function storyPage(id) {
     }
   }
 
+  // Voce: «Ascolta» sulle risposte (Qwen3-TTS sul PC, ../src/voice.js). Si leggono solo le parole dette, non le *azioni*.
+  const hasSpeech = (t) => /\p{L}/u.test(String(t || '').replace(/\*\*[^*\n]+?\*\*/g, ' ').replace(/\*[^*\n]*\*/g, ' '));
+  const voice = { audio: null, playing: null, loading: new Set() };
+  function voiceBtn(mid) {
+    if (voice.loading.has(mid)) return `<button data-act="voice" class="voice on" title="La prima volta ci vuole di più">⏳ Preparo la voce…</button>`;
+    if (voice.playing === mid) return `<button data-act="voice" class="voice on">■ Ferma</button>`;
+    return `<button data-act="voice" title="Ascolta questa risposta">🔊 Ascolta</button>`;
+  }
+  function refreshVoice() {
+    for (const b of list.querySelectorAll('[data-act="voice"]')) b.outerHTML = voiceBtn(b.closest('.msg').dataset.id);
+    for (const m of list.querySelectorAll('.msg')) m.classList.toggle('voicing', voice.loading.has(m.dataset.id) || voice.playing === m.dataset.id);
+  }
+  function stopVoice() {
+    voice.audio?.pause();
+    voice.audio = null;
+    voice.playing = null;
+    refreshVoice();
+  }
+  async function playVoice(mid) {
+    if (voice.loading.has(mid)) return;
+    if (voice.playing === mid) return stopVoice();
+    stopVoice();
+    voice.loading.add(mid);
+    refreshVoice();
+    try {
+      let r;
+      do r = await api(`/api/stories/${encodeURIComponent(id)}/messages/${mid}/voice`, { method: 'POST', body: {} }); while (r.pending);
+      voice.loading.delete(mid);
+      const a = new Audio(r.url);
+      voice.audio = a;
+      voice.playing = mid;
+      a.onended = () => { if (voice.audio === a) stopVoice(); };
+      refreshVoice();
+      await a.play();
+    } catch (err) {
+      voice.loading.delete(mid);
+      stopVoice();
+      throw err;
+    }
+  }
+
   function msgHtml(m, i, last) {
     const user = m.role === 'user';
     const n = m.variants?.length || 0;
@@ -695,6 +736,7 @@ async function storyPage(id) {
         <div class="tools">
           ${n > 1 ? `<button data-act="prev" ${at <= 0 ? 'disabled' : ''}>‹</button><span>${at + 1}/${n}</span><button data-act="next" ${at >= n - 1 ? 'disabled' : ''}>›</button>` : ''}
           ${!user && last ? '<button data-act="regen" title="Un\'altra versione di questa risposta">↻ Rigenera</button>' : ''}
+          ${!user && hasSpeech(m.content) ? voiceBtn(m.id) : ''}
           <button data-act="edit" title="Correggi il testo">✎</button>
           <button data-act="rewind" title="Togli questo messaggio e quelli dopo">⤺ Riavvolgi</button>
         </div>
@@ -850,6 +892,7 @@ async function storyPage(id) {
       msg?.classList.toggle('open');
       return;
     }
+    if (b.dataset.act === 'voice') return playVoice(b.closest('.msg').dataset.id).catch(fail);
     if (current.stop) return;
     const mid = b.closest('.msg').dataset.id;
     const m = current.story.messages.find((x) => x.id === mid);

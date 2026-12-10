@@ -1,5 +1,6 @@
 import config from './config.js';
 import * as agent from '../../src/gpu-agent.js';
+import * as voice from '../../src/voice.js';
 
 /**
  * Ollama per Dreamz: solo testo. Una chiamata alla volta e, se l'agent del PC è acceso, con il suo permesso
@@ -50,7 +51,7 @@ function label(m) {
 
 /**
  * Esegue fn al proprio turno: prima in fila con le altre chiamate di Dreamz (testo, foto e video), poi con il
- * permesso dell'agent. who: 'ollama' (testo e prompt) o 'comfy' (foto e video). onWait(testo) dice all'interfaccia
+ * permesso dell'agent. who: 'ollama' (testo e prompt), 'comfy' (foto e video) o 'tts' (voce). onWait(testo) dice all'interfaccia
  * chi sta usando la GPU.
  * Senza agent il passaggio lo fa Dreamz: prima di ComfyUI scarica Ollama; prima di Ollama libera ComfyUI solo se
  * l'ha usato Dreamz per ultimo (così non si rompe un lavoro di ChatBz).
@@ -60,11 +61,14 @@ export function withGpu(labelText, fn, { onWait, who = 'ollama', priority = 'hig
   if (busy) onWait?.(who === 'comfy' ? 'In fila dopo gli altri lavori di Dreamz' : 'Un’altra risposta di Dreamz è in corso');
   busy++;
   const job = tail.then(async () => {
+    // voce ('tts'): l'agent fa posto (voce di Japonika, ComfyUI); qui si ricontrolla per Ollama (../../src/voice.js)
     const lease = await agent.acquire({
       who, label: `Dreamz: ${labelText}`, priority,
       onWait: (r) => onWait?.(r.active ? `GPU occupata (${r.active.app}: ${r.active.label})` : 'In fila per la GPU'),
     });
     if (!lease) await switchTo(who);
+    else if (who === 'tts') await roomForVoice(true);
+    if (who === 'comfy') await voice.makeRoomFor('comfy').catch(() => {});
     try { return await fn(); } finally { await lease?.release(); }
   }).finally(() => { busy--; });
   tail = job.catch(() => {});
@@ -72,14 +76,38 @@ export function withGpu(labelText, fn, { onWait, who = 'ollama', priority = 'hig
 }
 
 async function switchTo(who) {
+  if (who === 'tts') return roomForVoice(false);
+  // ComfyUI si libera solo se l'ha caricato Dreamz; Ollama si scarica per ComfyUI
+  if (who !== 'comfy' && comfyMine) await freeComfy();
   if (who === 'comfy') {
     await unloadOllama().catch(() => {});
     comfyMine = true;
-  } else if (comfyMine) {
-    comfyMine = false;
-    await fetch(`${config.comfy.url}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
   }
 }
+
+async function freeComfy() {
+  comfyMine = false;
+  await fetch(`${config.comfy.url}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
+}
+
+/** Posto per la voce: ComfyUI via (se il turno l'ha dato l'agent, o se era di Dreamz), Ollama solo se è grande. */
+function roomForVoice(granted) {
+  return voice.roomForVoice({
+    ollamaLoaded: async () => (await api('/api/ps')).models || [],
+    unloadOllama: unloadOllama,
+    freeComfy: async () => { if (granted || comfyMine) await freeComfy(); },
+  });
+}
+
+/** Byte del modello in VRAM (già caricato o da caricare: file + contesto), per sapere se sta accanto alla voce. */
+async function vramOf(model) {
+  const name = model.includes(':') ? model : `${model}:latest`;
+  const on = ((await api('/api/ps')).models || []).find((m) => m.name === name || m.model === name);
+  if (on) return on.size_vram || on.size;
+  const m = ((await api('/api/tags')).models || []).find((x) => x.name === name || x.model === name);
+  return m ? m.size + voice.VOICE.ctxGb * 1024 ** 3 : Infinity;
+}
+const roomFor = (model) => voice.makeRoomFor('ollama', { model, size: vramOf }).catch(() => {});
 
 async function unloadOllama() {
   const { models = [] } = await api('/api/ps');
@@ -88,6 +116,7 @@ async function unloadOllama() {
 
 /** Chat in streaming: onText riceve i pezzi di testo man mano. Restituisce il testo intero. */
 export async function stream({ model, messages, options = {}, signal, onText = () => {} }) {
+  await roomFor(model || config.ollama.model);
   const res = await fetch(base + '/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -123,6 +152,7 @@ export async function stream({ model, messages, options = {}, signal, onText = (
 
 /** Richiesta breve, non in streaming (format: 'json' per avere un oggetto). */
 export async function complete({ model, messages, options = {}, format, timeout = 120000 }) {
+  await roomFor(model || config.ollama.model);
   const j = await api('/api/chat', {
     model: model || config.ollama.model,
     messages,

@@ -47,6 +47,10 @@ Sul branch `claude/admiring-goldberg-rgvept` (non ancora in `main`): leggi **`pi
 ## Taratura in corso
 Il lavoro di adesso è in `piano/prossimi-passi.md`: segui quella lista, spunta le caselle e compila la tabella delle scelte. Il contesto è in `piano/piano-immagini.md`. Per i giri di prova c'è la skill `taratura-foto`. Nello Studio i menu «Filtro» e «LoRA Krea» permettono di provare una variante su una singola foto.
 
+## Voci (messaggi vocali)
+`src/voice.js` + `tools/voce/server.py` (Qwen3-TTS nel venv di `C:\AI\tts-prova`, avviato da solo sulla porta 8190). Troppo lento per il tempo reale (~2,8 s per secondo di audio): pulsante «Ascolta», audio salvato. La voce nasce una volta dalla descrizione della scheda (VoiceDesign) e poi si ripete (Base); riferimenti e audio caricati in `data/voci/`, condivisi con Dreamz. Si leggono solo le parole, non le *azioni*.
+Sulla GPU passa come `'tts'` (anche all'agent, che fa scaricare la voce di Japonika): libera ComfyUI ma tiene Gemma 12B se ci sta (voce ~4,8 GB), resta caricata e si scarica da sola dopo 3 minuti, o prima di ComfyUI e dei modelli grandi di Ollama (`makeRoomFor`).
+
 ## Dreamz (app alternativa a scenari)
 `dreamz/`: stessi personaggi e utenti di ChatBz letti in **sola lettura**, ma a scenari (galleria → scenario → storia), senza social. `npm run dreamz`, porta 3200, dati in `data/dreamz/`. Foto e video in `dreamz/src/media.js`, con le regole di `src/photo.js` e `src/minimax.js` (filtro mai oltre l'intensità della storia); mai importare `jobs.js`/`store.js` da Dreamz. Modalità sfida (interesse, obiettivi dei capitoli, finali) in `dreamz/src/challenge.js`. Per ora i personaggi di Dreamz sono solo femminili. Leggi `dreamz/README.md`.
 
