@@ -11,6 +11,7 @@ import { normalizeCharLora } from './photo.js';
  *              body (taglie ricavate in automatico dall'aspetto → LoRA del corpo, vedi body.js),
  *              bodyManual (forze regolate a mano nello studio o nella scheda: se ci sono vincono sulle taglie),
  *              lora (LoRA del personaggio con la sua parola chiave: il volto resta lo stesso in ogni foto di Krea 2)
+ *  - voce:     voice (descrizione della voce in inglese per Qwen3-TTS, vedi voice.js), voiceSample (audio caricato da te)
  *  - rapporto: relation (punto di partenza), pace (quanto in fretta si apre), intimacy (tetto deciso dall'utente)
  */
 export const RELATIONS = {
@@ -44,6 +45,8 @@ export function normalizeCard(c = {}) {
     body: normalizeBody(c.body),
     bodyManual: normalizeManual(c.bodyManual),          // forze delle LoRA del corpo scelte a mano (studio o scheda)
     lora: normalizeCharLora(c.lora),                  // LoRA del personaggio (volto coerente, solo Krea 2): { file, trigger, strength }
+    voice: str(c.voice, 400),                         // descrizione della voce (inglese): vuota = di base da età e genere
+    voiceSample: /^[\w-]+\.(wav|mp3|ogg|flac|m4a|webm)$/i.test(c.voiceSample || '') ? c.voiceSample : '',   // file in data/voci/
     relation: pick(c.relation, RELATIONS, 'sconosciuti'),
     pace: pick(c.pace, PACES, 'media'),
     intimacy: pick(c.intimacy, INTIMACY, 'confidenza'),
@@ -68,6 +71,7 @@ Reply ONLY with JSON with these keys (Italian text unless stated):
  "life": "4-6 sentences: job, city, routine, people in their life, something going on right now (a project, a problem, a plan)",
  "speech": "2-3 sentences: how they talk and text (register, slang, emoji, length, typical expressions)",
  "boundaries": "1-2 sentences: things they don't like or won't do, topics they avoid",
+ "voice": "ENGLISH, 1-2 sentences for a voice generator: pitch, timbre, pace, accent (Italian, regional if fitting), and the attitude their voice carries (e.g. 'Low, slightly husky female voice, slow and amused, soft Roman accent'). No words about looks",
  "look": "ENGLISH, 50-90 words, for an image model: apparent age, ethnicity, build and body shape (say explicitly how slim or curvy, breast size and butt size), face, eyes, hair (color, length, style), skin, distinctive marks, usual style of clothes. No pose, no background, no camera words",
  "body": {"breast": "${Object.keys(BODY.breast.sizes).join('|')}", "butt": "${Object.keys(BODY.butt.sizes).join('|')}", "build": "${Object.keys(BODY.build.sizes).join('|')}", "implants": "natural|fake"} (must match the look; implants "fake" only if the look says augmented/implants),
  "style": "krea" (realistic candid photos) | "zimage" (polished, glamorous or stylised),
@@ -97,6 +101,20 @@ export async function draftFromIdea(idea, { model, current } = {}) {
     ? `Current card (keep what fits, change what the request asks):\n${JSON.stringify(current)}\n\nRequest: ${idea}`
     : `Idea: ${idea || 'sorprendimi: un personaggio originale e credibile'}`;
   return askCard({ user, model, current });
+}
+
+/** «Suggerisci» del campo Voce: Gemma descrive la voce del personaggio dalla scheda (inglese, per VoiceDesign). */
+export async function suggestVoice(card, { model } = {}) {
+  const out = await ollama.complete({
+    model: model || config.ollama.model,
+    timeout: 60000,
+    options: { temperature: 0.8, num_predict: 120 },
+    messages: [
+      { role: 'system', content: 'You describe how a character sounds, for a text-to-speech voice designer. Reply with ONLY 1-2 English sentences: gender and age, pitch, timbre (warm, husky, bright, breathy…), pace, accent (they are Italian: a regional accent only if the card suggests one), and the attitude their voice carries. No words about looks, no names, no quotes.' },
+      { role: 'user', content: `Name: ${card.name}\nAge: ${card.age}\nGender: ${card.gender}\nPersonality: ${card.personality}\nLife: ${card.life}\nHow they talk: ${card.speech}` },
+    ],
+  });
+  return String(out || '').replace(/^["'\s]+|["'\s]+$/g, '').slice(0, 400);
 }
 
 /** Domanda al modello visivo (Qwen3-VL) per leggere la persona di una foto: solo quello che serve alla scheda. */

@@ -52,6 +52,7 @@ const P = {
   comment: '<path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-6.2A8 8 0 1 1 21 12z"/>',
   pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
   play: '<path d="M7 4v16l13-8z"/>',
+  speaker: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
   open: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
@@ -405,6 +406,7 @@ function renderMessage(m) {
     const tps = m.stats?.evalCount && m.stats?.evalMs ? `${(m.stats.evalCount / (m.stats.evalMs / 1000)).toFixed(0)} tok/s` : '';
     tools.innerHTML = `<span class="stats">${timeLabel(m.createdAt)}</span>
       ${m.content ? `<button data-copy-msg title="Copia">${icon('copy', 16)}</button>` : ''}
+      ${!state.conv?.studio && hasSpeech(m.content) ? voiceButton(m.id) : ''}
       ${isLastAi(m) ? `<button data-regen title="Rigenera la risposta">${icon('refresh', 16)}</button>` : ''}
       ${tps ? `<span class="stats">${tps}</span>` : ''}`;
   }
@@ -423,7 +425,51 @@ function scheduleRender(m) {
   requestAnimationFrame(() => { pending.delete(m.id); renderMessage(m); scrollToBottom(); });
 }
 
+// ---------- Voce: «Ascolta» sulle risposte (Qwen3-TTS sul PC, vedi src/voice.js) ----------
+// Solo le parole dette: le *azioni* non si leggono, quindi un messaggio fatto solo di azioni non ha il pulsante
+const hasSpeech = (t) => /\p{L}/u.test(String(t || '').replace(/\*\*[^*\n]+?\*\*/g, ' ').replace(/\*[^*\n]*\*/g, ' '));
+const voice = { audio: null, playing: null, loading: new Set() };
+function voiceButton(key) {
+  const st = voice.loading.has(key) ? 'loading' : voice.playing === key ? 'playing' : '';
+  const title = st === 'loading' ? 'Preparo la voce… (la prima volta ci vuole di più)' : st === 'playing' ? 'Ferma' : 'Ascolta';
+  return `<button data-voice="${esc(key)}" class="voice-btn ${st}" title="${title}">${icon(st === 'playing' ? 'stop' : 'speaker', 16)}${st === 'loading' ? '<span class="typing"><i></i><i></i><i></i></span>' : ''}</button>`;
+}
+function refreshVoiceButtons() {
+  for (const b of $$('[data-voice]')) b.outerHTML = voiceButton(b.dataset.voice);
+}
+function stopVoice() {
+  voice.audio?.pause();
+  voice.audio = null;
+  voice.playing = null;
+  refreshVoiceButtons();
+}
+/** Chiede l'audio (il server risponde «pending» se ci mette tanto: si richiede) e lo suona. */
+async function playVoice(key, url, body = {}) {
+  if (voice.loading.has(key)) return;
+  if (voice.playing === key) return stopVoice();
+  stopVoice();
+  voice.loading.add(key);
+  refreshVoiceButtons();
+  try {
+    let r;
+    do r = await api(url, { body }); while (r.pending);
+    voice.loading.delete(key);
+    const a = new Audio(r.url);
+    voice.audio = a;
+    voice.playing = key;
+    a.onended = () => { if (voice.audio === a) stopVoice(); };
+    await a.play();
+  } catch (err) {
+    voice.loading.delete(key);
+    stopVoice();
+    alert(err.message);
+  }
+  refreshVoiceButtons();
+}
+
 el.thread.addEventListener('click', async (e) => {
+  const vb = e.target.closest('[data-voice]');
+  if (vb && state.conv) return playVoice(vb.dataset.voice, `/api/characters/${state.conv.id}/messages/${vb.dataset.voice}/voice`);
   const cm = e.target.closest('[data-copy-msg]');
   if (cm) return copyText(findMsg(cm.closest('.msg').id.slice(2))?.content || '', cm);
   if (e.target.closest('[data-regen]')) {
@@ -757,7 +803,7 @@ function fillOptions() {
   }
 }
 
-const CARD_FIELDS = ['name', 'age', 'gender', 'style', 'personality', 'life', 'speech', 'boundaries', 'look', 'relation', 'pace', 'intimacy', 'startPresence', 'startPlace', 'greeting', 'socialHot'];
+const CARD_FIELDS = ['name', 'age', 'gender', 'style', 'personality', 'life', 'speech', 'voice', 'boundaries', 'look', 'relation', 'pace', 'intimacy', 'startPresence', 'startPlace', 'greeting', 'socialHot'];
 // Taglie del corpo (→ LoRA delle foto): automatiche, valgono solo per l'aspetto da cui sono state ricavate
 let cardBody = null;
 function bodySummary(card) {
@@ -812,7 +858,65 @@ function fillCard(card) {
   cf.loraStrength.value = card.lora?.strength ?? 1;
   $('#cm-lora-list').innerHTML = (state.config?.loras || []).map((f) => `<option value="${esc(f)}">`).join('');
   showBody();
+  showVoice(card);
 }
+
+// Voce del personaggio: descrizione (inglese) da cui Qwen3-TTS la inventa, oppure un audio caricato
+function showVoice(card = cmChar?.card || {}) {
+  const saved = !!cmChar && !cmChar.group;
+  $('#cm-voice-play').hidden = !saved;
+  $('#cm-voice-new').hidden = !saved;
+  const has = !!card.voiceSample;
+  $('#cm-voice-sample-x').hidden = !saved || !has;
+  $('#cm-voice-sample').textContent = has ? 'Cambia il tuo audio' : 'Usa un tuo audio';
+  cf.voice.disabled = has;
+  $('#cm-voice-hint').textContent = !saved ? 'Potrai provarla dopo aver creato il personaggio.'
+    : has ? 'Parla con la voce del tuo audio (la descrizione non conta finché c\'è).'
+      : 'La voce nasce dalla descrizione la prima volta che la provi o ascolti un messaggio, poi resta sempre la stessa. Se cambi la descrizione nasce una voce nuova.';
+}
+async function voicePreview(btn, fresh) {
+  if (!cmChar) return;
+  const hint = $('#cm-voice-hint');
+  const old = hint.textContent;
+  btn.disabled = true;
+  hint.textContent = fresh ? 'Invento un\'altra voce… (circa mezzo minuto)' : 'Preparo la voce… (la prima volta circa mezzo minuto)';
+  await playVoice(`cm-${cmChar.id}`, `/api/characters/${cmChar.id}/voice/preview`, { voice: cf.voice.value, fresh });
+  hint.textContent = old;
+  btn.disabled = false;
+}
+$('#cm-voice-play').onclick = (e) => voicePreview(e.currentTarget, false);
+$('#cm-voice-new').onclick = (e) => voicePreview(e.currentTarget, true);
+$('#cm-voice-suggest').onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/voice/suggest', { body: { card: readCard(), model: currentModel() } });
+    cf.voice.value = r.voice;
+  } catch (err) { showErr(cf, err.message); }
+  btn.disabled = false;
+};
+$('#cm-voice-sample').onclick = () => $('#cm-voice-file').click();
+$('#cm-voice-file').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !cmChar) return;
+  const hint = $('#cm-voice-hint');
+  hint.textContent = 'Carico l\'audio…';
+  try {
+    const res = await fetch(`/api/characters/${cmChar.id}/voice/sample`, { method: 'POST', headers: { 'Content-Type': f.type || 'audio/mpeg' }, body: f });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Caricamento non riuscito');
+    cmChar.card = data.card;
+    showVoice(data.card);
+  } catch (err) { hint.textContent = err.message; }
+};
+$('#cm-voice-sample-x').onclick = async () => {
+  if (!cmChar) return;
+  try {
+    const data = await api(`/api/characters/${cmChar.id}/voice/sample`, { method: 'DELETE' });
+    cmChar.card = data.card;
+    showVoice(data.card);
+  } catch (err) { showErr(cf, err.message); }
+};
 function readCard() {
   const out = {};
   for (const k of CARD_FIELDS) out[k] = cf[k].value;

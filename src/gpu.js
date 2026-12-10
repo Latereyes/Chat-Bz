@@ -17,7 +17,7 @@ const APP_NAMES = { chatbz: 'ChatBz', localai: 'LocalAI', agent: 'agent del PC' 
  * Senza agent si lavora come prima, solo con questa coda.
  */
 class GpuArbiter extends EventEmitter {
-  owner = null;        // 'ollama' | 'comfy' | null (sconosciuto all'avvio)
+  owner = null;        // 'ollama' | 'comfy' | 'tts' | null (sconosciuto all'avvio)
   shared = false;      // l'ultimo passaggio l'ha fatto l'agent: owner può non essere più vero
   active = null;       // { who, label }
   model = null;        // nome breve del modello di Ollama in uso (es. "Qwen 27B")
@@ -43,6 +43,12 @@ class GpuArbiter extends EventEmitter {
       this.active = { ...this.active, phase: 'Libero la VRAM da Ollama…' };
       this.#emit();
       await ollama.unloadAll();
+    } else if (who === 'tts') {
+      // voce (Qwen3-TTS, ~4 GB): via tutti e due; il modello della voce lo scarica voice.js alla fine
+      this.active = { ...this.active, phase: 'Libero la VRAM per la voce…' };
+      this.#emit();
+      await ollama.unloadAll().catch(() => {});
+      if (await comfy.isUp()) await comfy.freeVram().catch(() => {});
     } else {
       this.active = { ...this.active, phase: 'Libero la VRAM da ComfyUI…' };
       this.#emit();

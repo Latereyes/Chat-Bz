@@ -420,3 +420,7 @@ pre.prompt { white-space: pre-wrap; word-break: break-word; margin: 0; padding: 
   body.in-story .toast { bottom: 140px; }
 }
 @keyframes up { from { transform: translateY(40%); opacity: .5; } }
+
+/* Voce: il pulsante resta visibile mentre prepara o suona */
+.msg.voicing .tools { visibility: visible; }
+.tools button.voice.on { color: var(--accent, var(--text)); }

@@ -50,7 +50,7 @@ function label(m) {
 
 /**
  * Esegue fn al proprio turno: prima in fila con le altre chiamate di Dreamz (testo, foto e video), poi con il
- * permesso dell'agent. who: 'ollama' (testo e prompt) o 'comfy' (foto e video). onWait(testo) dice all'interfaccia
+ * permesso dell'agent. who: 'ollama' (testo e prompt), 'comfy' (foto e video) o 'tts' (voce). onWait(testo) dice all'interfaccia
  * chi sta usando la GPU.
  * Senza agent il passaggio lo fa Dreamz: prima di ComfyUI scarica Ollama; prima di Ollama libera ComfyUI solo se
  * l'ha usato Dreamz per ultimo (così non si rompe un lavoro di ChatBz).
@@ -72,13 +72,13 @@ export function withGpu(labelText, fn, { onWait, who = 'ollama', priority = 'hig
 }
 
 async function switchTo(who) {
-  if (who === 'comfy') {
-    await unloadOllama().catch(() => {});
-    comfyMine = true;
-  } else if (comfyMine) {
+  // ComfyUI si libera solo se l'ha caricato Dreamz; Ollama si scarica per ComfyUI e per la voce (Qwen3-TTS, 'tts')
+  if (who !== 'comfy' && comfyMine) {
     comfyMine = false;
     await fetch(`${config.comfy.url}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
   }
+  if (who === 'comfy' || who === 'tts') await unloadOllama().catch(() => {});
+  if (who === 'comfy') comfyMine = true;
 }
 
 async function unloadOllama() {

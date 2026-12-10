@@ -1,5 +1,6 @@
 import express from 'express';
 import os from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import config from './src/config.js';
 import * as auth from './src/auth.js';
@@ -9,6 +10,7 @@ import * as llm from './src/llm.js';
 import * as stories from './src/stories.js';
 import * as media from './src/media.js';
 import * as challenge from './src/challenge.js';
+import * as voice from '../src/voice.js';
 import { CATALOG, LEVELS, CATEGORIES, getBuiltin, forCharacter, capOf, effectiveLevel, snapshot, normalizeScenario } from './src/scenarios.js';
 
 /**
@@ -323,6 +325,25 @@ app.delete('/api/stories/:id/messages/:mid', wrap(async (req, res) => {
   if (stories.isRunning(s.id)) throw httpError(409, 'Aspetta che finisca di scrivere');
   await media.removeFiles(db.mediaFrom(s.id, req.params.mid));
   res.json({ removed: db.rewind(s.id, req.params.mid) });
+}));
+
+// ---- Voce: «Ascolta» su una risposta (Qwen3-TTS, ../src/voice.js), con la voce della scheda di ChatBz ----
+app.post('/api/stories/:id/messages/:mid/voice', wrap(async (req, res) => {
+  const s = ownStory(req);
+  const m = db.messages(s.id).find((x) => x.id === req.params.mid && x.role === 'assistant');
+  if (!m) throw httpError(404, 'Messaggio non trovato');
+  const card = source.rawCard(s.characterId) || {};
+  const text = voice.spokenText(m.content);
+  if (!text) throw httpError(400, 'In questo messaggio non c\'è niente da leggere');
+  const turns = [{ charId: s.characterId, card, key: voice.voiceKey(s.characterId, card), text }];
+  const name = voice.audioName('voce', m.id, turns);
+  const out = path.join(config.paths.media, req.user.id, name);
+  // i riferimenti delle voci stanno in data/voci di ChatBz, così il personaggio ha la stessa voce nelle due app
+  const r = await voice.once(out, () => voice.speak({
+    turns, out, dir: path.join(config.paths.chatbzData, 'voci'), logDir: config.paths.data,
+    run: (fn) => llm.withGpu(`Voce di ${card.name || 'personaggio'}`, fn, { who: 'tts' }),
+  }));
+  res.json(r.done ? { url: `/media/${req.user.id}/${name}` } : { pending: true });
 }));
 
 // ---- Foto e video della scena (src/media.js): rispondono subito, la generazione va avanti in coda ----
